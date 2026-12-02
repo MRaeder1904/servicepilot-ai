@@ -45,6 +45,14 @@ markiert. Stand: 02.12.2026.
   Ergebnisse siehe „Tatsächlich ausgeführte Prüfungen“ und README „Gemessene Ergebnisse“.
 - 02.12.2026: Auf Wunsch `gemini-3.5-flash-lite` als Standard übernommen (Env-Schema,
   `.env.example`, Live-Test, Doku); `gemini-3.8-flash` bleibt per `GEMINI_MODEL` wählbar.
+- 02.12.2026: **GitHub-Veröffentlichung vorbereitet.** Geheimnis-Scan (Schlüsselwert aus `.env` und
+  typische Schlüsselmuster) über alle 204 Dateien: 0 Funde. CI auf Actions v7 (Node 24) und
+  `permissions: contents: read`; `.claude/` ignoriert; README-Screenshots per Playwright
+  (`npm run screenshots`); Umbruchfehler der Einstellungsseite behoben; englische Kurzfassung.
+  Erster Commit `36046f0` (Autor: GitHub-noreply-Adresse), privates Repo
+  `MRaeder1904/servicepilot-ai`. **CI-Lauf 46865131407 auf GitHub: alle drei Jobs grün**
+  (Typprüfung/Lint/Unit-Tests/Build, Integrationstests mit PostgreSQL + pgvector, Playwright-E2E
+  gegen Docker Compose im Demomodus).
 
 ## Stand
 
@@ -57,7 +65,7 @@ markiert. Stand: 02.12.2026.
 - [x] Anfragen, Analyseläufe, Entwürfe (Revisionen, Konflikte), Freigaben, Feedback, Audit
 - [x] Evaluation (DEV/TEST, Kennzahlen, manuelle Bewertung, CLI, UI), Kosten mit Cache-Tarifen je Anbieter
 - [x] Angular-Frontend: Login, Anfragen, Arbeitsbereich (3 Spalten/Tabs), Wissensbasis, Auswertung, Einstellungen
-- [x] CI-Konfiguration (`.github/workflows/ci.yml`) – lokal nachgestellt, auf GitHub noch nicht ausgeführt
+- [x] CI (`.github/workflows/ci.yml`) – auf GitHub ausgeführt, alle drei Jobs grün (siehe Verlauf)
 - [x] README, Architektur, Prompt-Changelog
 
 ## Tatsächlich ausgeführte Prüfungen
@@ -109,5 +117,5 @@ Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (s
 - Gemini: `generateContent` ist laut Google „legacy“ (vollständig unterstützt); Umstellung auf die
   Interactions API (mit `store: false`) prüfen, falls `generateContent` abgekündigt wird.
 - Free Tier: Inhalte dürfen von Google zur Produktverbesserung genutzt werden – nur fiktive Daten.
-- CI-Workflow auf GitHub laufen lassen (lokal nur nachgestellt).
+- Repo öffentlich schalten (derzeit privat), danach Themen/Topics und ggf. eine Lizenz festlegen.
 - Optional: OCR für Scan-PDFs, Benutzerverwaltung in der UI, asynchrone Analysen mit Fortschritt.

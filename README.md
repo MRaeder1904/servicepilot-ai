@@ -1,5 +1,7 @@
 # ServicePilot AI
 
+[![CI](https://github.com/MRaeder1904/servicepilot-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/MRaeder1904/servicepilot-ai/actions/workflows/ci.yml)
+
 KI-Support-Copilot für eine **fiktive** Immobilienverwaltung („Musterhaus Immobilienverwaltung GmbH“).
 Die Anwendung analysiert Kundenanfragen, findet passende Abschnitte in einer Wissensbasis (RAG)
 und erstellt Antwortentwürfe mit **überprüfbaren Quellen**. Mitarbeitende prüfen, bearbeiten und
