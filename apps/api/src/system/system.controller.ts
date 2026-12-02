@@ -87,7 +87,7 @@ export class SystemController {
       retrieval: {
         method: d.retrievalMethod,
         topK: env.RETRIEVAL_TOP_K,
-        minSimilarity: env.RETRIEVAL_MIN_SIMILARITY,
+        minSimilarity: this.config.retrieval.minSimilarity,
         minFtsRank: env.RETRIEVAL_MIN_FTS_RANK,
         search: d.mode === 'REAL' ? 'pgvector, exakte Kosinus-Suche' : 'PostgreSQL-Volltextsuche (german)',
       },

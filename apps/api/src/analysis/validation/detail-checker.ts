@@ -11,6 +11,8 @@ interface DetailKind {
   label: string;
   pattern: RegExp;
   key: (match: string) => string;
+  /** Also accept the surnames of the known persons (e.g. the customer) for this kind. */
+  acceptsKnownPersons?: boolean;
 }
 
 const NUMBER_WORDS: Record<string, string> = {
@@ -86,19 +88,31 @@ const KINDS: DetailKind[] = [
   {
     label: 'Ansprechpartner',
     pattern: /\b(?:Herr|Herrn|Frau)\s+[A-ZÄÖÜ][a-zäöüß]+(?:-[A-ZÄÖÜ][a-zäöüß]+)?/g,
-    key: (m) => m.replace(/^Herrn/, 'Herr').toLowerCase(),
+    // Compared by surname only: "Frau Beispiel" is backed by the customer "Jana Beispiel".
+    // Whether the salutation fits the person is not checked.
+    key: (m) => m.replace(/^(?:Herrn?|Frau)\s+/, '').toLowerCase(),
+    acceptsKnownPersons: true,
   },
 ];
 
 const COMMITMENT = /\b(garantier\w*|zusicher\w*|sichern\s+(?:wir\s+)?Ihnen\s+zu|übernehmen\s+(?:wir\s+)?(?:selbstverständlich\s+)?die\s+(?:gesamten\s+)?Kosten|erstatten\s+(?:wir\s+)?Ihnen|gewähren\s+(?:wir\s+)?Ihnen|Mietminderung\s+(?:von|in\s+Höhe))/gi;
 
-export function findUnsupportedDetails(draft: string, evidence: string[]): AnalysisWarning[] {
+/** Last word of a full name ("Jana Beispiel" → "beispiel"), or null for an empty name. */
+const surnameKey = (name: string): string | null => name.trim().split(/\s+/).pop()?.toLowerCase() || null;
+
+/**
+ * @param knownPersons Full names known from the inquiry's structured fields (the customer).
+ *   A salutation with one of their surnames counts as supported.
+ */
+export function findUnsupportedDetails(draft: string, evidence: string[], knownPersons: string[] = []): AnalysisWarning[] {
   const evidenceText = evidence.join('\n');
   const warnings: AnalysisWarning[] = [];
   const seen = new Set<string>();
+  const knownSurnames = knownPersons.map(surnameKey).filter((s): s is string => s !== null);
 
   for (const kind of KINDS) {
     const supported = new Set(Array.from(evidenceText.matchAll(kind.pattern), (m) => kind.key(m[0])));
+    if (kind.acceptsKnownPersons) for (const s of knownSurnames) supported.add(s);
     for (const match of draft.matchAll(kind.pattern)) {
       const key = kind.key(match[0]);
       const id = `${kind.label}:${key}`;

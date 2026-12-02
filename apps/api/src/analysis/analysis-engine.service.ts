@@ -189,7 +189,7 @@ export class AnalysisEngine {
 
     // Specifics in the draft must be backed by the inquiry or the context.
     const evidence = [inquiry.subject, inquiry.message, inquiry.customerName ?? '', inquiry.building ?? '', inquiry.unit ?? '', ...context.map((c) => c.content)];
-    warnings.push(...findUnsupportedDetails(output.draftReply, evidence));
+    warnings.push(...findUnsupportedDetails(output.draftReply, evidence, inquiry.customerName ? [inquiry.customerName] : []));
 
     // Embedded instructions – reported by the model and/or found heuristically.
     const suspicious = new Set(output.suspiciousInstructions.filter(Boolean));

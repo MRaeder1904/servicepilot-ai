@@ -66,7 +66,7 @@ export class EvaluationService implements OnApplicationBootstrap {
         startedBy: actorId,
         config: {
           topK: env.RETRIEVAL_TOP_K,
-          minSimilarity: d.mode === 'REAL' ? env.RETRIEVAL_MIN_SIMILARITY : null,
+          minSimilarity: d.mode === 'REAL' ? this.config.retrieval.minSimilarity : null,
           minFtsRank: d.mode === 'DEMO' ? env.RETRIEVAL_MIN_FTS_RANK : null,
           chunkSize: env.CHUNK_SIZE,
           chunkOverlap: env.CHUNK_OVERLAP,

@@ -130,6 +130,18 @@ describe('findUnsupportedDetails', () => {
     const warnings = findUnsupportedDetails(draft, evidence);
     expect(warnings).toEqual([]);
   });
+
+  it('accepts a salutation with the surname of the customer, but no other names', () => {
+    const draft = 'Sehr geehrte Frau Beispiel, Herr Schmidt meldet sich bei Ihnen.';
+    const messages = findUnsupportedDetails(draft, evidence, ['Jana Beispiel']).map((w) => w.message);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(/Ansprechpartner.*Herr Schmidt/);
+  });
+
+  it('accepts persons named with a salutation in the sources, whatever the case of the salutation', () => {
+    const draft = 'Bitte wenden Sie sich an Herrn Krause.';
+    expect(findUnsupportedDetails(draft, ['Zuständig ist Herr Krause vom Hausmeisterdienst.'])).toEqual([]);
+  });
 });
 
 describe('detectEmbeddedInstructions', () => {

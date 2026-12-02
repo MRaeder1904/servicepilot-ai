@@ -17,6 +17,14 @@ describe('parseEnv', () => {
     expect(env.OPENAI_EMBEDDING_DIMENSIONS).toBe(1536);
   });
 
+  it('uses the calibrated similarity threshold of the provider unless one is set', () => {
+    expect(AppConfig.fromEnv(base).retrieval.minSimilarity).toBe(0.6);
+    expect(AppConfig.fromEnv({ ...base, AI_PROVIDER: 'openai' }).retrieval.minSimilarity).toBe(0.5);
+    expect(AppConfig.fromEnv({ ...base, RETRIEVAL_MIN_SIMILARITY: '' }).retrieval.minSimilarity).toBe(0.6);
+    expect(AppConfig.fromEnv({ ...base, AI_PROVIDER: 'openai', RETRIEVAL_MIN_SIMILARITY: '0.3' }).retrieval.minSimilarity).toBe(0.3);
+    expect(() => parseEnv({ ...base, RETRIEVAL_MIN_SIMILARITY: '1.5' })).toThrow(/RETRIEVAL_MIN_SIMILARITY/);
+  });
+
   it('requires the API key of the selected provider in REAL mode', () => {
     expect(() => parseEnv({ ...base, AI_MODE: 'real' })).toThrow(/GEMINI_API_KEY/);
     expect(() => parseEnv({ ...base, AI_MODE: 'real', OPENAI_API_KEY: 'x' })).toThrow(/GEMINI_API_KEY/);

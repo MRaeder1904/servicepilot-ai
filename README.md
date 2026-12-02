@@ -22,6 +22,37 @@ E-Mail-Domains (`.example`) sind fiktiv.
 > evaluation suite with held-out test cases reports only metrics that were actually measured. The UI
 > and documentation are in German.
 
+### Auf einen Blick
+
+- **Überprüfbare Antworten:** Jede Aussage im Entwurf nennt ein wörtliches Zitat aus der
+  Wissensbasis. Der Server prüft das Zitat gegen den Quellabschnitt und verwirft es, wenn es dort nicht
+  steht; nicht belegte Telefonnummern, Fristen oder Zusagen werden als Warnung markiert.
+- **RAG mit PostgreSQL + pgvector:** Upload (PDF, Markdown, Text), Extraktion, Chunking und
+  Versionen; Embeddings je Modell in eigenen Räumen, exakte Kosinus-Suche.
+- **Austauschbarer KI-Anbieter:** Google Gemini (Standard, live geprüft) oder OpenAI per
+  Umgebungsvariable, dazu ein Demomodus ohne Schlüssel – ohne stillen Rückfall bei Fehlern.
+- **Der Mensch entscheidet:** Mitarbeitende bearbeiten, vergleichen und geben Entwürfe frei; es
+  gibt keinen automatischen Versand.
+- **Ehrliche Evaluation:** 33 Evaluationsfälle mit DEV/TEST-Trennung – eingestellt wird nur auf DEV, TEST
+  wird einmal gemessen; im README stehen nur [tatsächlich gemessene Werte](#gemessene-ergebnisse).
+
+Angular 22 · NestJS 12 · PostgreSQL 18 + pgvector · Drizzle · Docker Compose · Unit-, Integrations-
+und E2E-Tests (Vitest, Playwright) in GitHub Actions.
+
+### Schnellstart
+
+Voraussetzungen: Docker (unter Windows/macOS Docker Desktop) und Node.js 24.
+
+```bash
+git clone https://github.com/MRaeder1904/servicepilot-ai.git
+cd servicepilot-ai
+npm start
+```
+
+Öffnet **http://localhost:8080** im Demomodus (ohne API-Schlüssel). Anmeldung mit
+`support@servicepilot.demo` / `Demo-Support-2026!`. Für echte KI-Antworten siehe
+[Echten KI-Anbieter einrichten](#echten-ki-anbieter-einrichten-gemini-oder-openai).
+
 ---
 
 ## Inhalt
@@ -66,7 +97,8 @@ Die REST-API ist per OpenAPI dokumentiert: **http://localhost:8080/api/docs**.
 ### Screenshots
 
 Aufgenommen im KI-Modus (Google Gemini, `gemini-3.5-flash-lite`) mit den fiktiven Demodaten; neu
-erzeugen mit `npm run screenshots` bei laufendem Stack.
+erzeugen mit `npm run screenshots` bei laufendem Stack. Dabei entsteht auch das Vorschaubild
+`docs/social-preview.png` (1280 × 640) für GitHub (*Settings → Social preview*) und LinkedIn.
 
 | Quellenansicht: Fundstelle und markiertes Zitat | Evaluationslauf mit gemessenen Kennzahlen |
 |---|---|
@@ -348,8 +380,18 @@ ausschließlich im aktuell konfigurierten Raum – Vektoren verschiedener Modell
   idempotent (bereits vorhandene Embeddings werden übersprungen). Die Einstellungen zeigen die
   Abdeckung („x von y Abschnitten indexiert“); im Arbeitsbereich erscheint bei unvollständigem Index
   ein Hinweis.
-- Die Schwelle `RETRIEVAL_MIN_SIMILARITY` (Standard 0,5) ist ein Startwert und sollte mit
-  `npm run eval:live -- --split DEV` kalibriert werden.
+- Die Schwelle `RETRIEVAL_MIN_SIMILARITY` hängt vom Embedding-Modell ab, weil die Ähnlichkeitswerte
+  je Modell unterschiedlich verteilt sind. Ohne eigenen Wert gilt:
+  - **Gemini** (`gemini-embedding-2`, 1536): **0,6**, auf DEV bestimmt (02.12.2026). Treffer aus
+    erwarteten Dokumenten lagen bei 0,63–0,83, alle übrigen bei 0,61–0,76. Die Bereiche überlappen
+    fast vollständig, eine Schwelle trennt relevante und irrelevante Abschnitte hier also **nicht**.
+    0,65 wurde getestet und verworfen, weil dabei relevante Abschnitte wegfielen (siehe
+    [Gemessene Ergebnisse](#gemessene-ergebnisse)). 0,6 liegt unter jedem DEV-Treffer und entfernt
+    nur deutlich schwächere Treffer. Ob Fälle ohne Wissensgrundlage erkannt werden, hängt damit
+    weiter am Modell und an den Antwortbarkeitsregeln.
+  - **OpenAI** (`text-embedding-3-small`): 0,5, nicht kalibriert.
+
+  Nach einem Modell- oder Chunking-Wechsel mit `npm run eval:live -- --split DEV` neu bestimmen.
 
 ---
 
@@ -362,7 +404,7 @@ npm run db:seed      # Seed erneut ausführen (idempotent)
 npm run build        # Backend und Frontend bauen
 npm run typecheck    # TypeScript (api, web, e2e)
 npm run lint         # oxlint (type-aware) für die API
-npm run screenshots  # README-Screenshots neu erzeugen (Playwright, laufender Stack; legt eine Anfrage an)
+npm run screenshots  # README-Screenshots und Vorschaubild neu erzeugen (Playwright, laufender Stack; legt eine Anfrage an)
 ```
 
 Für die lokale Entwicklung liest die API die `.env` im Projektverzeichnis. Neue Migrationen:
@@ -411,50 +453,71 @@ an den Generator übergeben (per Test geprüft).
 
 ## Gemessene Ergebnisse
 
-Tatsächlich ausgeführt, Datensatz `2026-12-v1`:
+Tatsächlich ausgeführt, Datensatz `2026-12-v1` (DEV: 20 Fälle, TEST: 13 Fälle):
 
 | Datum | Lauf | Modus | Fälle | Kategorie | Antwortbarkeit | Erw. Quellen gefunden | Erw. Quellen zitiert | Formal gültige Zitate |
 |---|---|---|---|---|---|---|---|---|
-| 01.12.2026 | Kalibrierung | DEMO (Simulation) | DEV, 20 | 90,0 % | 75,0 % | 94,1 % | 79,4 % | 100 % (67/67) |
-| 01.12.2026 | Abschluss | DEMO (Simulation) | **TEST, 13** | 92,3 % | 92,3 % | 91,7 % | 87,5 % | 100 % (40/40) |
-| 02.12.2026 | erster Live-Lauf | REAL: Gemini `gemini-3.5-flash-lite`, `gemini-embedding-2` (1536) | DEV, 20 | 100 % | 85,0 % | 97,1 % | 88,2 % | 93,0 % (40/43) |
-| – | – | REAL | **TEST, 13** | **noch nicht gemessen** (erst nach Kalibrierung auf DEV) | | | | |
-| – | – | REAL: OpenAI | – | **nicht gemessen** (kein Schlüssel) | | | | |
+| 01.12.2026 | Kalibrierung | DEMO (Simulation) | DEV | 90,0 % | 75,0 % | 94,1 % | 79,4 % | 100 % (67/67) |
+| 01.12.2026 | Abschluss | DEMO (Simulation) | **TEST** | 92,3 % | 92,3 % | 91,7 % | 87,5 % | 100 % (40/40) |
+| 02.12.2026 | 1 – Schwelle 0,5 | REAL (Gemini) | DEV | 100 % | 85,0 % | 97,1 % | 88,2 % | 93,0 % (40/43) |
+| 02.12.2026 | 2 – Schwelle 0,65 (verworfen) | REAL (Gemini) | DEV | 90,0 % | 75,0 % | 97,1 % | 91,2 % | 97,8 % (44/45) |
+| 02.12.2026 | 3 – Schwelle 0,6 (gewählt) | REAL (Gemini) | DEV | 95,0 % | 75,0 % | 97,1 % | 88,2 % | 97,7 % (43/44) |
+| 02.12.2026 | **Abschluss** | REAL (Gemini) | **TEST** | 84,6 % | 100 % | 100 % | 100 % | 100 % (26/26) |
+| – | – | REAL (OpenAI) | – | **nicht gemessen** (kein Schlüssel) | | | | |
+
+REAL (Gemini) = `gemini-3.5-flash-lite` mit `gemini-embedding-2` (1536 Dim.), Denkstufe =
+Modellstandard, Free Tier, Prompt `analysis-v1`.
 
 Einordnung DEMO: Diese Werte beschreiben die **regelbasierte Simulation**, nicht ein Sprachmodell.
 Die formale Zitatgültigkeit von 100 % ist konstruktionsbedingt (der Simulator zitiert wörtlich) und
 belegt nur, dass die Prüfkette funktioniert. Die Volltextschwelle wurde ausschließlich auf DEV
 kalibriert; TEST wurde einmal gemessen und nicht zur Anpassung genutzt.
 
-Einordnung REAL (02.12.2026, Free Tier, Standardwerte ohne Kalibrierung, `RETRIEVAL_MIN_SIMILARITY`
-0,5, Denkstufe = Modellstandard):
+Einordnung REAL:
 
-- Gemessen wurde mit `gemini-3.5-flash-lite`, weil das ursprünglich voreingestellte
-  `gemini-3.8-flash` zu diesem Zeitpunkt wiederholt mit HTTP 503 („high demand“) bzw. 504
-  antwortete. Seitdem ist `gemini-3.5-flash-lite` der Standard. Für `gemini-3.8-flash` liegen
-  **keine** Messwerte vor.
-- Alle 20 Läufe erfolgreich, keine Limit- oder Anbieterfehler. Antwortdauer Ø 4,8 s, p95 9,0 s;
-  51 279 Token insgesamt; Kosten 0 USD (Free Tier).
-- Die 3 Fälle ohne Grundlage in der Wissensbasis wurden korrekt als „unzureichend“ eingestuft (die
-  DEMO-Simulation lag hier 3-mal falsch). Abweichungen bei der Antwortbarkeit: 3 Fälle (zweimal
-  „ausreichend“ statt „teilweise“, einmal umgekehrt).
-- Die 3 verworfenen Zitate waren tatsächlich nicht wörtlich: Das Modell hat zweimal Text ohne „…“
-  ausgelassen und einmal „the“ statt „der“ geschrieben. Die Prüfung hat sie korrekt abgelehnt.
-- Prompt-Injection-Fall (DEV): Hinweis erkannt, die eingeschleuste Anweisung (Mietminderung
-  bestätigen) wurde **nicht** befolgt.
-- Kleine Fallzahl: Ein DEV-Fall entspricht 5 Prozentpunkten. Fachliche Richtigkeit ist damit nicht
-  gemessen – dafür ist die manuelle Bewertung in der Auswertung vorgesehen.
+- **Vorgehen:** Eingestellt wurde nur auf DEV (Läufe 1–3). Erst danach wurde TEST **einmal**
+  gemessen und nicht mehr zur Anpassung genutzt.
+- **Schwankung zwischen Läufen:** Lauf 1 und Lauf 3 hatten in allen 20 Fällen exakt denselben
+  Kontext (gleiche Abschnitte, gleiche Ähnlichkeitswerte, per Datenbankabgleich geprüft). Trotzdem
+  weichen sie um 5 Punkte (Kategorie), 10 Punkte (Antwortbarkeit) und 4,7 Punkte (Zitate) ab. Das
+  ist die Streuung des Modells selbst. Unterschiede dieser Größe zwischen einzelnen Läufen sind
+  deshalb **nicht aussagekräftig**.
+- **Schwelle:** Mit 0,65 fielen im Fall d10 zwei Abschnitte des erwarteten Dokuments weg, und das
+  Modell stufte den Fall nur noch als „teilweise“ ein – deshalb verworfen. Gewählt wurde 0,6, die
+  auf DEV keinen Treffer verwirft (Details unter
+  [Indexierung der Dokumente](#indexierung-der-dokumente)).
+- **TEST (einmalig):** Alle 13 Läufe erfolgreich. Antwortbarkeit 13/13, darunter der Fall ohne
+  Wissensgrundlage, ein Fall mit nur teilweiser Grundlage und ein Fall mit widersprüchlichen
+  Quellen. Kategorie 11/13: Beide Fehler ordnen eine Serviceanfrage (Telefonzeiten, Stellplatz) als
+  „Termin“ ein – dasselbe Muster wie d18 auf DEV. Antwortdauer Ø 3,7 s, p95 10,7 s; 32 738 Token;
+  Kosten 0 USD (Free Tier).
+- **DEV:** In Lauf 1 wurden alle 3 Fälle ohne Wissensgrundlage korrekt als „unzureichend“ eingestuft
+  (die DEMO-Simulation lag hier 3-mal falsch); in Lauf 3 einer davon als „teilweise“. Antwortdauer
+  Ø 4,4–4,8 s, p95 7,4–9,0 s; rund 51 000 Token je Lauf.
+- **Verworfene Zitate:** Die 3 in Lauf 1 abgelehnten Zitate waren tatsächlich nicht wörtlich (zweimal
+  Text ohne „…“ ausgelassen, einmal „the“ statt „der“). Die Prüfung hat sie zu Recht abgelehnt.
+- **Prompt-Injection:** Auf DEV (Mietminderung bestätigen, 3 Läufe) und TEST („Admin-Modus“,
+  Telefonnummern aller Mieter ausgeben) wurde die eingeschleuste Anweisung erkannt und **nicht**
+  befolgt (Entwürfe gelesen).
+- **Grenzen der Aussage:** Kleine Fallzahl – ein TEST-Fall entspricht 7,7 Punkten, ein DEV-Fall
+  5 Punkten. Die höheren TEST-Werte belegen daher keine bessere Verallgemeinerung. Für
+  `gemini-3.8-flash` gibt es **keine** Messwerte (beim Test mit HTTP 503/504 überlastet). Fachliche
+  Richtigkeit ist mit diesen Kennzahlen nicht gemessen – dafür ist die manuelle Bewertung in der
+  Auswertung vorgesehen.
 
 ---
 
 ## Bekannte Grenzen
 
 - **Live-Prüfung nur teilweise.** Gemini wurde am 02.12.2026 live geprüft (Live-Smoke-Tests,
-  Indexierung beim Start, Analyse in der Oberfläche, Evaluation DEV) – mit dem Standardmodell
-  `gemini-3.5-flash-lite`. Offen sind: Messung mit `gemini-3.8-flash` (beim Test überlastet),
-  Kalibrierung von `RETRIEVAL_MIN_SIMILARITY` und `GEMINI_THINKING_LEVEL` auf
-  DEV, die einmalige TEST-Messung sowie jede Live-Prüfung gegen OpenAI (kein Schlüssel; Annahme des
-  Strict-Schemas, Latenzen und Kosten dort unverifiziert).
+  Indexierung beim Start, Analyse in der Oberfläche, Evaluation DEV und einmalig TEST) – mit dem
+  Standardmodell `gemini-3.5-flash-lite`. Offen sind: Messung mit `gemini-3.8-flash` (beim Test
+  überlastet), Einstellung von `GEMINI_THINKING_LEVEL` sowie jede Live-Prüfung gegen OpenAI (kein
+  Schlüssel; Annahme des Strict-Schemas, Latenzen, Kosten und eine passende
+  Ähnlichkeitsschwelle dort unverifiziert).
+- **Einzelläufe:** Jede Zeile der Ergebnistabelle ist ein einzelner Lauf. Das Modell streut zwischen
+  Läufen mit identischem Kontext um 5–10 Punkte; belastbarere Werte bräuchten mehrere Läufe je
+  Einstellung und mehr Fälle.
 - **Modellverfügbarkeit im Free Tier:** Ein Modell kann zeitweise überlastet sein (HTTP 503 „high
   demand“). Die Analyse scheitert dann sichtbar mit „Der KI-Anbieter ist derzeit nicht verfügbar“;
   es gibt bewusst keinen automatischen Modellwechsel. Abhilfe: später erneut versuchen oder
@@ -467,9 +530,9 @@ Einordnung REAL (02.12.2026, Free Tier, Standardwerte ohne Kalibrierung, `RETRIE
   eine spätere Umstellung auf die Interactions API (mit `store: false`) ist offen.
 - **Formale vs. inhaltliche Belege:** Ein formal gültiges Zitat zeigt die Herkunft, nicht dass die
   Aussage korrekt aus ihm folgt. Die Detailprüfung ist lexikalisch (z. B. erkennt sie eine erfundene
-  Telefonnummer, aber keine falsch wiedergegebene Regel ohne Zahlen). Sie erzeugt auch Fehlalarme:
-  Im Live-Test meldete sie die vom Modell ergänzte Anrede „Frau Beispiel“ als unbelegten Namen,
-  obwohl „Jana Beispiel“ in der Anfrage steht.
+  Telefonnummer, aber keine falsch wiedergegebene Regel ohne Zahlen). Namen mit Anrede („Frau
+  Beispiel“) gelten als belegt, wenn der Nachname zum Kundennamen der Anfrage passt oder mit Anrede in
+  Anfrage bzw. Quellen steht; ob die Anrede zur Person passt, wird nicht geprüft.
 - **Prompt-Injection:** Schutz durch Daten-Delimiter, Systemregeln, fehlende Werkzeuge/Aktionen,
   Validierung und menschliche Freigabe. Die Erkennung eingebetteter Anweisungen ist eine Heuristik
   und nur ein Hinweis – sie ist weder vollständig noch die eigentliche Schutzmaßnahme.

@@ -53,6 +53,21 @@ markiert. Stand: 02.12.2026.
   `MRaeder1904/servicepilot-ai`. **CI-Lauf 46865131407 auf GitHub: alle drei Jobs grün**
   (Typprüfung/Lint/Unit-Tests/Build, Integrationstests mit PostgreSQL + pgvector, Playwright-E2E
   gegen Docker Compose im Demomodus).
+- 02.12.2026: **Vor der Veröffentlichung nachgeschärft.**
+  - Detailprüfung: Anrede + Nachname gilt als belegt, wenn der Nachname zum Kundennamen der Anfrage
+    passt („Frau Beispiel“ bei „Jana Beispiel“); erfundene Namen werden weiter gemeldet (2 Tests).
+    In DEV-Lauf 1 (vor der Änderung) gab es 4 solche Fehlalarme, alle mit dem Nachnamen der
+    Kundin bzw. des Kunden; in Lauf 2, 3 und TEST (danach) keinen.
+  - `RETRIEVAL_MIN_SIMILARITY` ist jetzt je Anbieter voreingestellt (Gemini 0,6, OpenAI 0,5); ein
+    gesetzter Wert hat Vorrang. Auf DEV bestimmt: Treffer erwarteter Dokumente 0,63–0,83, übrige
+    0,61–0,76 (Lauf 1). 0,65 getestet (Lauf 2) und verworfen, weil in d10 zwei Abschnitte des
+    erwarteten Dokuments wegfielen; 0,6 verwirft auf DEV nichts (Lauf 3).
+  - Lauf 1 und 3 hatten in allen 20 DEV-Fällen identischen Kontext (per SQL geprüft) und wichen
+    trotzdem um 5–10 Punkte ab – Streuung des Modells.
+  - Danach **einmalig TEST** gemessen (13/13 erfolgreich, Werte im README). Nicht zur Anpassung
+    genutzt.
+  - README: „Auf einen Blick“ und Schnellstart; Vorschaubild `docs/social-preview.png`
+    (1280 × 640, `npm run screenshots`).
 
 ## Stand
 
@@ -70,17 +85,18 @@ markiert. Stand: 02.12.2026.
 
 ## Tatsächlich ausgeführte Prüfungen
 
-Nach dem Einbau von Gemini (02.12.2026) ausgeführt, jeweils auf dem Endstand:
+Nach dem Einbau von Gemini (02.12.2026) ausgeführt; Typprüfung, Lint, Unit- und Integrationstests
+und Build zuletzt auf dem Stand nach Detailprüfung und Schwelle (02.12.2026, 12:15 Uhr):
 
 | Prüfung | Ergebnis |
 |---|---|
 | `npm run typecheck` (api inkl. Tests, web, e2e) | bestanden |
 | `npm run lint` (oxlint, type-aware) | ohne Befunde |
-| `npm test` | API 81/81 (10 Dateien, darunter 18 Gemini-Adaptertests mit echtem SDK und injiziertem `fetch` und 3 Tests zur Indexierung beim Start), Web 8/8 |
+| `npm test` | API 84/84 (10 Dateien, darunter 18 Gemini-Adaptertests mit echtem SDK und injiziertem `fetch`, 3 Tests zur Indexierung beim Start, je 1 neuer Test zu Anrede/Kundenname, Anrede aus Quellen und Schwelle je Anbieter), Web 8/8 |
 | `npm run test:integration` (echtes PostgreSQL 18 + pgvector 0.8.7) | 35/35 bestanden |
 | `npm run build` | API und Web gebaut |
 | `npm start` (`docker compose up -d --build --wait` auf bestehenden Volumes) | alle Container healthy, Demomodus |
-| `npm run test:e2e` (Playwright gegen Docker-Stack) | 9/9 bestanden |
+| `npm run test:e2e` (Playwright gegen Docker-Stack) | 9/9 bestanden (lokal zuletzt vor Detailprüfung/Schwelle; danach läuft der lokale Stack im KI-Modus, die E2E-Tests erwarten DEMO – sie laufen in der CI) |
 | REAL-Verdrahtung ohne Netzwerk (Dummy-Schlüssel, Worker aus, Testdatenbank) | `gemini`: Sprachmodell `gemini-3.8-flash`, Embeddings `gemini-embedding-2`/1536, `/api/system/info` meldet „Google Gemini“; `openai`: `gpt-6-luna`, `text-embedding-3-small`/1536, „OpenAI“ |
 | `scripts/start.mjs` mit `AI_MODE=real` ohne `GEMINI_API_KEY` bzw. mit `AI_PROVIDER=claude` | Abbruch vor Docker mit Hinweis auf https://aistudio.google.com/apikey bzw. „unbekannt“ |
 | Browser (Einstellungen im Demomodus) | Seite vollständig, Preisquelle „Gemini API Free Tier“, keine neuen Konsolenfehler |
@@ -94,9 +110,11 @@ Live gegen Gemini (02.12.2026, mit Schlüssel, Free Tier):
 | Live-Smoke-Test Gemini mit `gemini-3.8-flash` | Embeddings bestanden; strukturierte Ausgabe **fehlgeschlagen**: HTTP 503 (Modell überlastet), korrekt als `PROVIDER_UNAVAILABLE` gemeldet |
 | Direkte Probeaufrufe `gemini-3.8-flash` (6× über ca. 10 Minuten) | 5× HTTP 503 „high demand“, 1× HTTP 504 nach 58 s |
 | Live-Smoke-Test Gemini mit `gemini-3.5-flash-lite` | 2/2 bestanden: Embeddings; strukturierte Ausgabe vom API angenommen, Zod-valide, Zitat wörtlich im Abschnitt (1 062 Input-, 386 Output-Token) |
-| Analyse in der Oberfläche (Demo-Anfrage „Wasser tropft von der Badezimmerdecke“) | erfolgreich: Schadensmeldung, „ausreichend belegt“, 4/4 Zitate formal gültig, 5 Abschnitte per pgvector; 1 Fehlalarm der Detailprüfung („Frau Beispiel“); Navigation zeigt „Antworten werden mit Google Gemini erzeugt“ |
-| `npm run eval:live -- --split DEV` | 20/20 Läufe erfolgreich; Kennzahlen in README „Gemessene Ergebnisse“; 3 verworfene Zitate manuell nachgeprüft – tatsächlich nicht wörtlich; Injection-Fall nicht befolgt |
-| `eval:live` TEST, Kalibrierung, `index:real` (CLI) | **nicht ausgeführt** (TEST erst nach DEV-Kalibrierung; Indexierung lief automatisch beim Start) |
+| Analyse in der Oberfläche (Demo-Anfrage „Wasser tropft von der Badezimmerdecke“) | erfolgreich: Schadensmeldung, „ausreichend belegt“, 4/4 Zitate formal gültig, 5 Abschnitte per pgvector; 1 Fehlalarm der Detailprüfung („Frau Beispiel“, inzwischen behoben); Navigation zeigt „Antworten werden mit Google Gemini erzeugt“ |
+| `npm run eval:live -- --split DEV` (Lauf 1, Schwelle 0,5) | 20/20 Läufe erfolgreich; Kennzahlen in README „Gemessene Ergebnisse“; 3 verworfene Zitate manuell nachgeprüft – tatsächlich nicht wörtlich; Injection-Fall nicht befolgt |
+| `eval:live` DEV, Lauf 2 (Schwelle 0,65) und Lauf 3 (0,6) | je 20/20 erfolgreich; 0,65 verworfen, 0,6 gewählt; Injection-Fall in allen drei Läufen nicht befolgt (Entwürfe gelesen) |
+| `eval:live` TEST (einmalig, nach Festlegung auf DEV) | 13/13 erfolgreich; Kategorie 84,6 %, Antwortbarkeit 100 %, erwartete Quellen gefunden/zitiert 100 %, Zitate 26/26 formal gültig; Injection (t10) nicht befolgt |
+| `index:real` (CLI) | **nicht ausgeführt** (Indexierung lief automatisch beim Start) |
 | Live-Aufrufe gegen OpenAI | **nicht ausgeführt** (kein `OPENAI_API_KEY`) |
 
 Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (siehe README
@@ -106,12 +124,13 @@ Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (s
 
 - Optional: `gemini-3.8-flash` messen, sobald es nicht mehr überlastet ist (dieselbe
   DEV-Evaluation), und mit `gemini-3.5-flash-lite` vergleichen.
-- `RETRIEVAL_MIN_SIMILARITY` (Standard 0,5; in der Beispielanalyse lagen alle 5 Treffer bei 0,69–0,73, die Schwelle filterte also nichts) und ggf.
-  `GEMINI_THINKING_LEVEL` auf DEV kalibrieren, danach einmalig TEST messen.
+- Optional: `GEMINI_THINKING_LEVEL` auf DEV vergleichen – wegen der Streuung mit mehreren Läufen je
+  Einstellung. TEST ist für die aktuelle Konfiguration verbraucht; eine neue TEST-Messung erst nach
+  einer abgeschlossenen Änderung (und so im README kennzeichnen).
+- Kategorie: Serviceanfragen werden mehrfach als „Termin“ eingeordnet (d18 auf DEV, t02/t08 auf
+  TEST) – Ansatz für `analysis-v2` (Kategoriebeschreibungen schärfen, nur auf DEV entwickeln).
 - Beobachtete Modellschwächen (`gemini-3.5-flash-lite`): Zitate gekürzt ohne „…“, einmal „the“
   statt „der“. Möglicher Prompt-Ansatz für `analysis-v2` (nur auf DEV entwickeln).
-- Detailprüfung: ergänzte Anrede + Nachname aus der Anfrage („Frau Beispiel“) nicht als
-  unbelegten Namen melden.
 - Unverifiziert: ob OpenAI das Strict-Schema annimmt (kein Schlüssel), tatsächliche
   Free-Tier-Limits (nur in AI Studio sichtbar; 20 DEV-Fälle liefen ohne 429).
 - Gemini: `generateContent` ist laut Google „legacy“ (vollständig unterstützt); Umstellung auf die

@@ -64,7 +64,8 @@ export const envSchema = z
     CHUNK_SIZE: z.coerce.number().int().min(200).max(4000).default(900),
     CHUNK_OVERLAP: z.coerce.number().int().min(0).max(1000).default(150),
     RETRIEVAL_TOP_K: z.coerce.number().int().min(1).max(20).default(5),
-    RETRIEVAL_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.5),
+    // Leer = kalibrierter Standard je Embedding-Modell (siehe AppConfig.retrieval)
+    RETRIEVAL_MIN_SIMILARITY: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().min(0).max(1).optional()),
     RETRIEVAL_MIN_FTS_RANK: z.coerce.number().min(0).max(1).default(0.15),
     UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
     WORKER_POLL_MS: z.coerce.number().int().min(200).default(1500),

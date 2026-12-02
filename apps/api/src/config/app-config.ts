@@ -11,6 +11,17 @@ export type AiMode = 'DEMO' | 'REAL';
 export const PREPROCESSING_VERSION = 'text-v1';
 
 /**
+ * Minimum cosine similarity per provider, used when RETRIEVAL_MIN_SIMILARITY is not set.
+ * Score ranges differ between embedding models, so one value does not fit both.
+ * - gemini (gemini-embedding-2, 1536 dim.): set on the DEV split on 02.12.2026. Hits of
+ *   expected documents scored 0.63–0.83, all others 0.61–0.76, so no threshold separates
+ *   them; 0.65 dropped relevant sections and was discarded. 0.60 is a floor below every
+ *   DEV hit that only removes clearly weaker matches.
+ * - openai (text-embedding-3-small): uncalibrated starting value.
+ */
+export const DEFAULT_MIN_SIMILARITY = { gemini: 0.6, openai: 0.5 } as const;
+
+/**
  * Typed, validated application configuration. Built once from the environment;
  * tests construct it with overrides via {@link AppConfig.fromEnv}.
  */
@@ -48,7 +59,7 @@ export class AppConfig {
   get retrieval() {
     return {
       topK: this.env.RETRIEVAL_TOP_K,
-      minSimilarity: this.env.RETRIEVAL_MIN_SIMILARITY,
+      minSimilarity: this.env.RETRIEVAL_MIN_SIMILARITY ?? DEFAULT_MIN_SIMILARITY[this.env.AI_PROVIDER],
       minFtsRank: this.env.RETRIEVAL_MIN_FTS_RANK,
     };
   }
