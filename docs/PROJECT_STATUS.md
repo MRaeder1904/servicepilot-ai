@@ -85,9 +85,14 @@ markiert. Stand: 02.12.2026.
   - Lokales Testpostfach GreenMail (Compose-Profil `mail`, nur IMAP, im Arbeitsspeicher),
     `npm run mail:demo` mit 4 fiktiven E-Mails; Integrationstests mit eigenem Konto.
   - CI: GreenMail als Service im Integrationsjob; E2E-Job setzt `MAIL_ENABLED=true` und
-    `COMPOSE_PROFILES=mail`. **Auf GitHub noch nicht ausgeführt** (nicht gepusht).
+    `COMPOSE_PROFILES=mail`.
   - Dabei behoben: Die Mail-Angaben im Arbeitsbereich brachen in der schmalen Spalte mitten in der
     Adresse um (jetzt eine Spalte).
+  - Commit `7658858` gepusht, **CI-Lauf 46903985151 auf GitHub: alle drei Jobs grün** – Unit API
+    95/95 und Web 8/8, Integration 41/41 (mit GreenMail-Service), E2E 10/10 (der Postfach-Test lief
+    mit und wurde nicht übersprungen).
+  - Lokale `.env` des Benutzers auf das Testpostfach eingestellt (`COMPOSE_PROFILES=mail`,
+    `MAIL_ENABLED=true`); Testpostfach vom Benutzer in Thunderbird eingebunden und angesehen.
 
 ## Stand
 
@@ -100,8 +105,8 @@ markiert. Stand: 02.12.2026.
 - [x] Anfragen, Analyseläufe, Entwürfe (Revisionen, Konflikte), Freigaben, Feedback, Audit
 - [x] Evaluation (DEV/TEST, Kennzahlen, manuelle Bewertung, CLI, UI), Kosten mit Cache-Tarifen je Anbieter
 - [x] Angular-Frontend: Login, Anfragen, Arbeitsbereich (3 Spalten/Tabs), Wissensbasis, Auswertung, Einstellungen
-- [x] CI (`.github/workflows/ci.yml`) – auf GitHub ausgeführt, alle drei Jobs grün (siehe Verlauf);
-  die Erweiterung um das Testpostfach ist noch nicht auf GitHub gelaufen
+- [x] CI (`.github/workflows/ci.yml`) – auf GitHub ausgeführt, alle drei Jobs grün, inkl. Testpostfach
+  (siehe Verlauf)
 - [x] Postfach-Anbindung: IMAP-Abruf als Anfragen, freigegebene Antwort als Entwurf im Postfach (kein Versand)
 - [x] README, Architektur, Prompt-Changelog
 
@@ -161,8 +166,7 @@ Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (s
   Interactions API (mit `store: false`) prüfen, falls `generateContent` abgekündigt wird.
 - Free Tier: Inhalte dürfen von Google zur Produktverbesserung genutzt werden – nur fiktive Daten.
 - Postfach: nur gegen GreenMail geprüft, nicht gegen einen echten Anbieter; OAuth2 (Microsoft 365,
-  Gmail ohne App-Passwort) nicht umgesetzt; CI-Erweiterung um das Testpostfach noch nicht auf GitHub
-  gelaufen. Mögliche nächste Schritte: Anhänge anzeigen, Analyse direkt nach dem Abruf anstoßen
+  Gmail ohne App-Passwort) nicht umgesetzt. Mögliche nächste Schritte: Anhänge anzeigen, Analyse direkt nach dem Abruf anstoßen
   (optional), mehrere Postfächer.
 - Repo öffentlich schalten (derzeit privat), danach Themen/Topics und ggf. eine Lizenz festlegen.
 - Optional: OCR für Scan-PDFs, Benutzerverwaltung in der UI, asynchrone Analysen mit Fortschritt.
