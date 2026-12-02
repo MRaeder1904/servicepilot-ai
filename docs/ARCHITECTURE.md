@@ -1,0 +1,155 @@
+# Architektur im Detail
+
+## Datenmodell
+
+```mermaid
+erDiagram
+  users ||--o{ sessions : "hat"
+  users ||--o{ inquiries : "erfasst"
+  documents ||--o{ document_versions : "Versionen"
+  documents |o--o| document_versions : "active_version_id"
+  document_versions ||--o{ chunks : "Abschnitte"
+  chunks ||--o{ chunk_embeddings : "je Embedding-Raum"
+  embedding_spaces ||--o{ chunk_embeddings : ""
+  inquiries ||--o{ analysis_runs : "Analyseläufe"
+  analysis_runs ||--o{ analysis_sources : "übergebene Abschnitte"
+  chunks ||--o{ analysis_sources : ""
+  inquiries ||--o| reply_drafts : "Entwurf"
+  reply_drafts ||--o{ draft_revisions : "Revisionen"
+  reply_drafts ||--o{ approvals : "Freigaben (Textkopie)"
+  analysis_runs ||--o{ feedback : "je Benutzer"
+  eval_runs ||--o{ eval_results : ""
+  eval_cases ||--o{ eval_results : ""
+  users ||--o{ audit_events : "Akteur"
+```
+
+| Tabelle | Zweck / Besonderheiten |
+|---|---|
+| `users`, `sessions` | Rollen `SUPPORT`/`ADMIN`; Session- und CSRF-Token nur als SHA-256-Hash gespeichert; `revoked_at` für Widerruf |
+| `documents` | Schlüssel (`key`), Kategorie, Status `ACTIVE`/`ARCHIVED`, `active_version_id` = einzige durchsuchbare Version |
+| `document_versions` | Datei, SHA-256, Status `PENDING → PROCESSING → READY/FAILED`, Fehlercode/-text, Versuche, Seiten, Vorverarbeitungsversion |
+| `chunks` | Text, Überschriftenpfad, Seiten- bzw. Zeilenbereich, generierte `tsvector`-Spalte (german) mit GIN-Index |
+| `embedding_spaces` | eindeutig je Anbieter + Modell + Dimension + Vorverarbeitung + Eingabeformat |
+| `chunk_embeddings` | dimensionsloser `vector` + `dimension` mit `CHECK (vector_dims(embedding) = dimension)`; PK (chunk, space) ⇒ idempotente Indexierung |
+| `analysis_runs` | Modus, Anbieter, Modell, Promptversion, Retrieval-Details, validiertes Ergebnis, Hinweise, Token (Input, davon gecacht/Cache-Schreiben, Output, davon Reasoning), Dauer, Rohausgabe (nur Admin-API) |
+| `analysis_sources` | genau die Abschnitte, die der Generator erhalten hat, mit Rang, Score, `cited` |
+| `reply_drafts` | Original (Analyse) und aktuelle Fassung, `revision` für optimistisches Locking, Freigabestatus |
+| `draft_revisions` | jede Inhaltsänderung (erzeugt, bearbeitet, aus neuer Analyse übernommen) |
+| `approvals` | unveränderbare Kopie des freigegebenen Textes mit Revision, Zeitpunkt, Benutzer |
+| `eval_cases`, `eval_runs`, `eval_results` | Datensatz (gespiegelt aus `data/eval/dataset.json`), Läufe mit Konfiguration/Kennzahlen, Einzelergebnisse inkl. manueller Bewertung |
+| `audit_events` | Änderungsereignisse (Login, Upload, Verarbeitung, Analyse, Speichern, Freigabe …) |
+
+## Dokumentverarbeitung
+
+1. **Upload**: Endung (PDF/TXT/MD) **und** Inhalt (PDF-Header, Binärsignaturen, NUL-Bytes, gültiges UTF-8);
+   der vom Client gemeldete MIME-Typ wird ignoriert. Max. 10 MB (Multer-Limit ⇒ 413).
+2. **Speicherung** im Volume (`<UPLOAD_DIR>/<documentId>/<versionId>.<ext>`, atomar per Rename).
+3. **Worker** (im Prozess) holt `PENDING`-Versionen per `FOR UPDATE SKIP LOCKED`; hängengebliebene
+   `PROCESSING`-Versionen werden beim Start erneut eingeplant.
+4. **Extraktion**: PDF seitenweise (unpdf/pdf.js), Absätze per Zeilenlängen-Heuristik rekonstruiert,
+   Seitenzahl-Fußzeilen entfernt; zu wenig Text ⇒ `PDF_NO_TEXT_LAYER`. TXT/MD: UTF-8, BOM entfernt.
+5. **Normalisierung** (NFC, Zeilenenden, Steuerzeichen) und **Chunking** (`text-v1`): Markdown-Überschriften
+   und PDF-Seiten beginnen neue Abschnitte; Absätze bleiben möglichst ganz; lange Absätze satzweise
+   (abkürzungsbewusst); Überlappung nur aus ganzen Sätzen innerhalb eines Abschnitts.
+6. **REAL**: Embeddings (vor der Transaktion, Netzwerkaufruf).
+7. **Eine Transaktion**: alte Chunks der Version löschen, neue Chunks und Embeddings einfügen, Version
+   `READY`, Dokument auf diese Version aktivieren (nur wenn sie neuer ist als die aktive). Fehler ⇒
+   `FAILED` ohne Teilergebnisse; „Erneut verarbeiten“ ist dadurch idempotent.
+
+## KI-Anbieter
+
+Fachcode (Analyse, Retrieval, Indexierung, Evaluation) kennt nur die Schnittstellen `LlmProvider`
+(`generateJson`: Systemanweisung, Prompt, JSON-Schema ⇒ Text, Token, Abschlussgrund) und
+`EmbeddingProvider` (`embedDocuments`, `embedQuery`, Modell, Dimension, Eingabeformat).
+`AiModule` erzeugt die Implementierungen beim Start:
+
+| `AI_MODE` / `AI_PROVIDER` | LLM | Embeddings |
+|---|---|---|
+| `demo` | keiner (`null`) – Simulator, Volltextsuche | keiner (`null`) |
+| `real` / `gemini` (Standard) | `GeminiLlmProvider` (`@google/genai`, `models.generateContent`) | `GeminiEmbeddingProvider` (`models.embedContent`) |
+| `real` / `openai` | `OpenAiLlmProvider` (`openai`, Responses API) | `OpenAiEmbeddingProvider` |
+
+- **Kein Rückfall:** Fehler eines Anbieters werden auf einheitliche Codes abgebildet
+  (`PROVIDER_AUTH`, `PROVIDER_RATE_LIMITED`, `PROVIDER_TIMEOUT`, `PROVIDER_BLOCKED`, …); der Lauf
+  endet als `FAILED`. Es wird weder auf die Simulation noch auf den anderen Anbieter gewechselt.
+- **Konfiguration:** Das Env-Schema verlangt bei `AI_MODE=real` den Schlüssel des gewählten
+  Anbieters; `AppConfig.ai` liefert eine anbieterneutrale Sicht (Bezeichnung, Modelle, Denk- bzw.
+  Reasoning-Einstellung, Speicherverhalten) für Einstellungsseite, Logs und Evaluation – ohne
+  Schlüssel.
+- **Token:** Beide Adapter normalisieren auf `inputTokens` (inkl. gecachter), `cachedInputTokens`,
+  `cacheWriteTokens` (nur OpenAI), `outputTokens` (inkl. Reasoning-/Denk-Token), `thinkingTokens`.
+- **Preise:** `AppConfig.pricing` liefert nur die Preise des aktiven Anbieters
+  (`GEMINI_PRICE_*` bzw. `OPENAI_PRICE_*`), damit nie Tarife des falschen Anbieters in eine
+  Kostenschätzung eingehen.
+- **Embedding-Räume:** Anbieter, Modell, Dimension und Eingabeformat (Gemini:
+  `gemini-embed-2-prefix-v1` bzw. `gemini-tasktype-v1`) bilden den Raum. Nach einem Wechsel erzeugt
+  der Worker beim Start einmal alle fehlenden Embeddings des neuen Raums.
+- **Ausgabeschema:** Ein JSON-Schema für beide Anbieter; es erfüllt die Strict-Regeln von OpenAI und
+  verwendet nur Schlüsselwörter, die Gemini für `responseJsonSchema` unterstützt (beides per Test
+  geprüft). Die Ausgabe wird immer zusätzlich mit Zod validiert.
+
+## Quellenprüfung
+
+Die Modellausgabe enthält `claims` (Aussage, `sourceId`, wörtliches Zitat), `usedSourceIds` und
+`conflicts`. Das Backend prüft jede Angabe:
+
+| Status | Bedeutung |
+|---|---|
+| `FORMALLY_VALID` | Quelle war Teil des übergebenen Kontexts **und** das Zitat steht (typografie-/leerzeichentolerant, Auslassungen mit „…“ erlaubt) im Abschnitt |
+| `UNKNOWN_SOURCE` | ID existiert nicht |
+| `NOT_IN_CONTEXT` | Abschnitt existiert, wurde dem Modell aber nicht übergeben (z. B. ID aus einem manipulierten Dokument) |
+| `QUOTE_NOT_FOUND` / `QUOTE_TOO_SHORT` | Zitat nicht im Abschnitt bzw. < 12 Zeichen |
+
+Nur `FORMALLY_VALID`-Aussagen werden als belegte Quellen angezeigt; Titel, Version, Fundstelle und
+Download-Pfad ergänzt ausschließlich das Backend. Ungültige Angaben erscheinen getrennt als
+„verworfene Quellenangaben“. Zusätzlich prüft der **Detail-Check**, ob Telefonnummern, E-Mail- und
+Webadressen, Daten, Uhrzeiten, Fristen, Beträge, Prozentangaben und Personennamen im Entwurf auch in
+Anfrage oder Kontext vorkommen; mögliche Zusagen („garantieren“, „Kosten übernehmen“ …) werden markiert.
+
+Serverseitige Regeln: keine Quellen ⇒ Antwortbarkeit „unzureichend“; „ausreichend“ ohne einen formal
+belegten Claim ⇒ „teilweise“ (jeweils mit Hinweis).
+
+## Prompt-Injection
+
+- Anfrage und Quellen stehen in `<anfrage>`/`<quellen>`-Blöcken; `<`/`>` in den Daten werden
+  neutralisiert, damit die Blöcke nicht geschlossen werden können.
+- Die Systemanweisung erklärt diese Inhalte ausdrücklich zu Daten; das Modell hat keine Werkzeuge.
+- Ausgaben werden validiert (Schema, Quellen, Details); ein Mensch gibt frei; nichts wird versendet.
+- Heuristische Erkennung typischer Muster (DE/EN) in Anfrage **und** Dokumenttexten ⇒ Hinweis im UI.
+- Tests: Injection in der Anfrage (DEMO), in einem hochgeladenen Dokument (REAL mit Testadapter),
+  Modellantwort mit erfundener Telefonnummer/Person/Frist und fremder Quellen-ID.
+
+## Sicherheit
+
+| Thema | Umsetzung |
+|---|---|
+| Passwörter | argon2id (m = 19 MiB, t = 2, p = 1), PHC-Format, konstante Laufzeit auch bei unbekannter E-Mail |
+| Sessions | 256-Bit-Zufallstoken, HttpOnly + SameSite=Lax, serverseitig gespeichert (Hash), Ablauf und Widerruf |
+| CSRF | `sp_csrf`-Cookie (SameSite=Strict) + Header `X-CSRF-Token`; bei Sitzungen zusätzlich Abgleich mit dem an die Session gebundenen Hash |
+| Rollen | globaler `RolesGuard`, Controller/Endpunkte mit `@Roles(...)`; E2E prüft direkte API-Aufrufe |
+| Rate-Limit | Login: 30 Versuche/Minute je IP |
+| Header | Helmet (API), nginx: CSP ohne Inline-Skripte/Drittanbieter, `X-Frame-Options: DENY`, `nosniff` |
+| Geheimnisse | API-Schlüssel nur im Backend; `.env` ist git-ignoriert; `.env.example` ohne echte Werte |
+| Container | API als Benutzer `node`, nginx unprivilegiert; Ports nur an `127.0.0.1` |
+
+## REST-API (Überblick)
+
+Alle Pfade unter `/api`, vollständig in OpenAPI (`/api/docs`, `/api/openapi.json`).
+
+| Methode & Pfad | Rolle | Zweck |
+|---|---|---|
+| `GET /health`, `GET /system/info` | öffentlich | Healthcheck, Modus |
+| `GET /auth/csrf`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | – | Authentifizierung |
+| `GET/POST /inquiries`, `GET /inquiries/samples`, `GET /inquiries/:id`, `GET /inquiries/:id/history` | SUPPORT, ADMIN | Anfragen (paginiert, filterbar) |
+| `POST /inquiries/:id/analyses`, `GET /inquiries/:id/analyses`, `GET /analyses/:id`, `PUT /analyses/:id/feedback` | SUPPORT, ADMIN | Analysen, Feedback |
+| `PUT /inquiries/:id/draft`, `POST …/draft/approve`, `…/reopen`, `…/adopt`, `GET …/draft/revisions` | SUPPORT, ADMIN | Entwurf (409 `REVISION_CONFLICT` / `DRAFT_APPROVED`) |
+| `GET /chunks/:id`, `GET /documents/:id/versions/:vid/file` | SUPPORT, ADMIN | Quellenansicht, Originaldatei |
+| `GET/POST /documents`, `GET/PATCH /documents/:id`, `POST …/archive`, `…/activate`, `…/versions`, `…/versions/:vid/reprocess` | ADMIN | Wissensbasis |
+| `GET /analyses/:id/raw` | ADMIN | Rohausgabe des Modells |
+| `GET /evaluation/dataset`, `GET/POST /evaluation/runs`, `GET /evaluation/runs/:id`, `PUT /evaluation/results/:id/rating` | ADMIN | Evaluation |
+| `GET /system/config`, `POST /system/reindex` | ADMIN | Konfiguration, Indexierung |
+
+Fehlerformat: `{ statusCode, code, message, details? }` mit deutschen Meldungen (400 Validierung,
+401, 403, 404, 409 Konflikte, 413 Datei zu groß, 422 Dateiinhalt, 429 Rate-Limit).
+Analyseläufe sind eigene Ressourcen: `POST …/analyses` liefert 201 mit `status: SUCCEEDED | FAILED`
+und – bei Anbieterfehlern – `errorCode`/`errorMessage`.

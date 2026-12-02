@@ -1,0 +1,113 @@
+# Projektstand ServicePilot AI
+
+Diese Datei hält Implementierungsstand und offene Punkte fest, damit die Arbeit nach einem
+Kontextwechsel fortgesetzt werden kann. Nur tatsächlich ausgeführte Prüfungen sind als erledigt
+markiert. Stand: 02.12.2026.
+
+## Entscheidungen (Kurzfassung, Details in README und docs/ARCHITECTURE.md)
+
+| Thema | Entscheidung |
+|---|---|
+| Struktur | npm-Workspaces: `apps/api` (NestJS 12.6), `apps/web` (Angular 22.3), `e2e` (Playwright 1.65); ein Lockfile |
+| Laufzeit | Node 24 LTS (lokal 24.22.2, Images 24.23.0), TypeScript 6.0.3 (Angular 22 verlangt `>=6.0 <6.1`) |
+| Datenbank | `pgvector/pgvector:0.8.7-pg18`, Drizzle ORM 0.45 + drizzle-kit Migrationen |
+| KI | umschaltbar per `AI_PROVIDER`: **`gemini`** (Standard, Free Tier; `@google/genai` 3.6.1, `generateContent` mit `responseJsonSchema`; `gemini-3.5-flash-lite`, `gemini-embedding-2` @ 1536) oder **`openai`** (`openai` 7.66.0, Responses API, Structured Outputs strict, `store: false`; `gpt-6-luna`, `text-embedding-3-small` @ 1536). Kein Rückfall zwischen Anbietern oder auf die Simulation |
+| Preise | je Anbieter getrennt (`GEMINI_PRICE_*`, `OPENAI_PRICE_*`); nur der aktive Anbieter zählt |
+| Tests | Vitest 5 (API + Angular), Playwright 1.65 |
+
+## Verlauf
+
+- 01.12.2026: Erstumsetzung mit Gemini als echtem KI-Anbieter.
+- 01.12.2026: Auf Wunsch auf **OpenAI** umgestellt. Gemini-Adapter und `@google/genai` entfernt.
+  Modelle, Preise und Abkündigungen in der offiziellen OpenAI-Doku geprüft (developers.openai.com).
+  Neu: getrennte Erfassung gecachter Input-Token und Cache-Schreib-Token (Migration
+  `0002_prompt_cache_tokens`), weil OpenAI dafür eigene Tarife hat.
+- 02.12.2026: `npm start` als Ein-Befehl-Start (`scripts/start.mjs`): legt `.env` an, startet
+  Docker Desktop bei Bedarf, startet den Stack, zeigt Adresse/Zugänge. Fehler behoben: Die
+  erwartete 401-Antwort der Sitzungsprüfung vor dem Login wurde als Fehler in die Browser-Konsole
+  geschrieben (Unit-Test ergänzt). Geprüft: `npm start` mit gestopptem Docker Desktop (automatisch
+  gestartet, Stack nach 34 s gesund), frischer Start nach `npm run reset` (30 s, 10 Dokumente
+  verarbeitet), Web-Unit-Tests 8/8, Web-Typprüfung, E2E 9/9, Browserdurchlauf Login → Demo-Anfrage
+  → Analyse → Entwurf mit 5 Quellen.
+- 02.12.2026: **Gemini wieder eingebaut** – als Standard, weil das Free Tier einen kostenlosen
+  REAL-Betrieb erlaubt; OpenAI bleibt per `AI_PROVIDER=openai` nutzbar. Gemini-Doku (Modelle,
+  Preise, Free Tier, Structured Output, Embeddings, Fehlercodes) am 02.12.2026 auf
+  aistudio.google.com/docs geprüft. Umgesetzt: neue Adapter `apps/api/src/ai/gemini/` (LLM,
+  Embeddings mit Aufgaben-Präfixen, Fehlerabbildung inkl. `API_KEY_INVALID` und Kontingent),
+  anbieterneutrale `AppConfig.ai`, Preise je Anbieter, Schlüsselpflicht je Anbieter (Env-Schema und
+  `npm start`), Anbieter in Einstellungen/Kopfzeile, automatische Indexierung fehlender Embeddings
+  beim API-Start im REAL-Modus (einmalig, Fehler werden protokolliert), Live-Smoke-Test für Gemini,
+  Doku. Prompt `analysis-v1` und Ausgabeschema unverändert.
+- 02.12.2026: **Erste Live-Prüfung mit Gemini** (Schlüssel des Benutzers, Free Tier).
+  `gemini-3.8-flash` antwortete wiederholt mit HTTP 503 „This model is currently experiencing high
+  demand“ (einmal 504), `gemini-3.5-flash-lite` sofort. Deshalb in der lokalen `.env`
+  `GEMINI_MODEL=gemini-3.5-flash-lite` gesetzt (`.env.example` unverändert bei `gemini-3.8-flash`).
+  Ergebnisse siehe „Tatsächlich ausgeführte Prüfungen“ und README „Gemessene Ergebnisse“.
+- 02.12.2026: Auf Wunsch `gemini-3.5-flash-lite` als Standard übernommen (Env-Schema,
+  `.env.example`, Live-Test, Doku); `gemini-3.8-flash` bleibt per `GEMINI_MODEL` wählbar.
+
+## Stand
+
+- [x] Projektstruktur, Docker Compose (db, api, web) mit Healthchecks und Volumes
+- [x] Migrationen, idempotenter Seed (Demo-Zugänge nur bei `DEMO_ACCOUNTS_ENABLED=true`)
+- [x] Auth (argon2id, DB-Sessions, Widerruf, CSRF, Rollen serverseitig, Login-Rate-Limit)
+- [x] Dokumente: Upload mit Inhaltsprüfung, Extraktion (Seiten/Zeilen), Chunking, Worker, Versionen, Archiv, Retry
+- [x] KI-Schicht: Provider-Schnittstellen, Gemini- und OpenAI-Adapter (LLM + Embeddings), Embedding-Räume, Demo-Simulator
+- [x] RAG + Validierung: Schema, Quellenprüfung, Detailprüfung, Injection-Hinweise, Antwortbarkeitsregeln
+- [x] Anfragen, Analyseläufe, Entwürfe (Revisionen, Konflikte), Freigaben, Feedback, Audit
+- [x] Evaluation (DEV/TEST, Kennzahlen, manuelle Bewertung, CLI, UI), Kosten mit Cache-Tarifen je Anbieter
+- [x] Angular-Frontend: Login, Anfragen, Arbeitsbereich (3 Spalten/Tabs), Wissensbasis, Auswertung, Einstellungen
+- [x] CI-Konfiguration (`.github/workflows/ci.yml`) – lokal nachgestellt, auf GitHub noch nicht ausgeführt
+- [x] README, Architektur, Prompt-Changelog
+
+## Tatsächlich ausgeführte Prüfungen
+
+Nach dem Einbau von Gemini (02.12.2026) ausgeführt, jeweils auf dem Endstand:
+
+| Prüfung | Ergebnis |
+|---|---|
+| `npm run typecheck` (api inkl. Tests, web, e2e) | bestanden |
+| `npm run lint` (oxlint, type-aware) | ohne Befunde |
+| `npm test` | API 81/81 (10 Dateien, darunter 18 Gemini-Adaptertests mit echtem SDK und injiziertem `fetch` und 3 Tests zur Indexierung beim Start), Web 8/8 |
+| `npm run test:integration` (echtes PostgreSQL 18 + pgvector 0.8.7) | 35/35 bestanden |
+| `npm run build` | API und Web gebaut |
+| `npm start` (`docker compose up -d --build --wait` auf bestehenden Volumes) | alle Container healthy, Demomodus |
+| `npm run test:e2e` (Playwright gegen Docker-Stack) | 9/9 bestanden |
+| REAL-Verdrahtung ohne Netzwerk (Dummy-Schlüssel, Worker aus, Testdatenbank) | `gemini`: Sprachmodell `gemini-3.8-flash`, Embeddings `gemini-embedding-2`/1536, `/api/system/info` meldet „Google Gemini“; `openai`: `gpt-6-luna`, `text-embedding-3-small`/1536, „OpenAI“ |
+| `scripts/start.mjs` mit `AI_MODE=real` ohne `GEMINI_API_KEY` bzw. mit `AI_PROVIDER=claude` | Abbruch vor Docker mit Hinweis auf https://aistudio.google.com/apikey bzw. „unbekannt“ |
+| Browser (Einstellungen im Demomodus) | Seite vollständig, Preisquelle „Gemini API Free Tier“, keine neuen Konsolenfehler |
+| `npm run test:live` ohne Schlüssel | 4 Live-Tests übersprungen, nur die 2 Platzhalter „übersprungen“ bestanden – **keine Live-Aufrufe** |
+
+Live gegen Gemini (02.12.2026, mit Schlüssel, Free Tier):
+
+| Prüfung | Ergebnis |
+|---|---|
+| Indexierung beim API-Start (`AI_MODE=real`) | 39 Abschnitte mit `gemini-embedding-2` (1536) indexiert; Einstellungen: 37 von 37 durchsuchbaren Abschnitten |
+| Live-Smoke-Test Gemini mit `gemini-3.8-flash` | Embeddings bestanden; strukturierte Ausgabe **fehlgeschlagen**: HTTP 503 (Modell überlastet), korrekt als `PROVIDER_UNAVAILABLE` gemeldet |
+| Direkte Probeaufrufe `gemini-3.8-flash` (6× über ca. 10 Minuten) | 5× HTTP 503 „high demand“, 1× HTTP 504 nach 58 s |
+| Live-Smoke-Test Gemini mit `gemini-3.5-flash-lite` | 2/2 bestanden: Embeddings; strukturierte Ausgabe vom API angenommen, Zod-valide, Zitat wörtlich im Abschnitt (1 062 Input-, 386 Output-Token) |
+| Analyse in der Oberfläche (Demo-Anfrage „Wasser tropft von der Badezimmerdecke“) | erfolgreich: Schadensmeldung, „ausreichend belegt“, 4/4 Zitate formal gültig, 5 Abschnitte per pgvector; 1 Fehlalarm der Detailprüfung („Frau Beispiel“); Navigation zeigt „Antworten werden mit Google Gemini erzeugt“ |
+| `npm run eval:live -- --split DEV` | 20/20 Läufe erfolgreich; Kennzahlen in README „Gemessene Ergebnisse“; 3 verworfene Zitate manuell nachgeprüft – tatsächlich nicht wörtlich; Injection-Fall nicht befolgt |
+| `eval:live` TEST, Kalibrierung, `index:real` (CLI) | **nicht ausgeführt** (TEST erst nach DEV-Kalibrierung; Indexierung lief automatisch beim Start) |
+| Live-Aufrufe gegen OpenAI | **nicht ausgeführt** (kein `OPENAI_API_KEY`) |
+
+Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (siehe README
+„Gemessene Ergebnisse“), Browserprüfung bei 800 px und 1600 px Breite.
+
+## Offene Punkte
+
+- Optional: `gemini-3.8-flash` messen, sobald es nicht mehr überlastet ist (dieselbe
+  DEV-Evaluation), und mit `gemini-3.5-flash-lite` vergleichen.
+- `RETRIEVAL_MIN_SIMILARITY` (Standard 0,5; in der Beispielanalyse lagen alle 5 Treffer bei 0,69–0,73, die Schwelle filterte also nichts) und ggf.
+  `GEMINI_THINKING_LEVEL` auf DEV kalibrieren, danach einmalig TEST messen.
+- Beobachtete Modellschwächen (`gemini-3.5-flash-lite`): Zitate gekürzt ohne „…“, einmal „the“
+  statt „der“. Möglicher Prompt-Ansatz für `analysis-v2` (nur auf DEV entwickeln).
+- Detailprüfung: ergänzte Anrede + Nachname aus der Anfrage („Frau Beispiel“) nicht als
+  unbelegten Namen melden.
+- Unverifiziert: ob OpenAI das Strict-Schema annimmt (kein Schlüssel), tatsächliche
+  Free-Tier-Limits (nur in AI Studio sichtbar; 20 DEV-Fälle liefen ohne 429).
+- Gemini: `generateContent` ist laut Google „legacy“ (vollständig unterstützt); Umstellung auf die
+  Interactions API (mit `store: false`) prüfen, falls `generateContent` abgekündigt wird.
+- Free Tier: Inhalte dürfen von Google zur Produktverbesserung genutzt werden – nur fiktive Daten.
+- CI-Workflow auf GitHub laufen lassen (lokal nur nachgestellt).
+- Optional: OCR für Scan-PDFs, Benutzerverwaltung in der UI, asynchrone Analysen mit Fortschritt.

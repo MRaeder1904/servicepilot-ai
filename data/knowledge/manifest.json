@@ -1,0 +1,14 @@
+{
+  "documents": [
+    { "key": "servicekontakte", "file": "servicekontakte.md", "title": "Allgemeine Servicekontakte", "description": "Telefon, E-Mail, Kundenportal, Notdienst und Zuständigkeiten.", "category": "KONTAKT" },
+    { "key": "buerozeiten", "file": "buerozeiten.md", "title": "Büro- und Erreichbarkeitszeiten", "description": "Öffnungszeiten der Geschäftsstelle, telefonische Erreichbarkeit, Antwortzeiten.", "category": "KONTAKT" },
+    { "key": "muelltrennung", "file": "muelltrennung.md", "title": "Mülltrennung und Entsorgung", "description": "Tonnen, Abholtage, Altglas und Sperrmüll.", "category": "HAUSORDNUNG" },
+    { "key": "hausordnung", "file": "hausordnung.md", "title": "Hausordnung (Auszug)", "description": "Ruhezeiten, Treppenhaus, Grillen, Waschküche, Haustiere.", "category": "HAUSORDNUNG" },
+    { "key": "schadensmeldung", "file": "schadensmeldung.md", "title": "Ablauf einer Schadensmeldung", "description": "Benötigte Angaben, Dringlichkeitsstufen, Verhalten im Schadensfall, Schimmel.", "category": "SCHADEN" },
+    { "key": "terminvereinbarung", "file": "terminvereinbarung.md", "title": "Terminvereinbarung", "description": "Handwerkertermine, Wartungen, Ablesungen und Termine in der Geschäftsstelle.", "category": "TERMINE" },
+    { "key": "schluesselverlust", "file": "schluesselverlust.md", "title": "Schlüsselverlust und Ersatzschlüssel", "description": "Verlustmeldung, Ersatzschlüssel, Kosten, Aussperren.", "category": "MIETVERHAELTNIS" },
+    { "key": "einzug-auszug", "file": "einzug-auszug.pdf", "title": "Merkblatt Einzug und Auszug", "description": "Wohnungsübergabe, Wohnungsgeberbestätigung, Kündigung, Kaution (PDF).", "category": "MIETVERHAELTNIS" },
+    { "key": "unterlagen", "file": "unterlagen.md", "title": "Anforderung von Unterlagen", "description": "Bescheinigungen, Kopien, Nebenkostenabrechnung, Bearbeitungszeit.", "category": "UNTERLAGEN" },
+    { "key": "faq", "file": "faq.txt", "title": "Häufige Fragen (FAQ, Stand 2025)", "description": "Ältere Sammlung häufiger Fragen – enthält teilweise veraltete Angaben.", "category": "ALLGEMEIN" }
+  ]
+}

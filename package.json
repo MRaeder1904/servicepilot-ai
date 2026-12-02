@@ -1,0 +1,45 @@
+{
+  "name": "servicepilot-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ServicePilot AI – KI-Support-Copilot mit RAG für eine fiktive Immobilienverwaltung (Portfolio-Projekt)",
+  "license": "UNLICENSED",
+  "packageManager": "npm@11.19.1",
+  "engines": {
+    "node": ">=24.15.0 <25"
+  },
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "e2e"
+  ],
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "start": "node scripts/start.mjs",
+    "stop": "docker compose down",
+    "logs": "docker compose logs -f api",
+    "reset": "docker compose down -v",
+    "dev": "concurrently -n db,api,web -c gray,blue,magenta \"npm:dev:db\" \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:db": "docker compose up -d db --wait",
+    "dev:api": "npm run start:dev -w @servicepilot/api",
+    "dev:web": "npm start -w @servicepilot/web",
+    "build": "npm run build -w @servicepilot/api && npm run build -w @servicepilot/web",
+    "typecheck": "npm run typecheck -w @servicepilot/api && npm run typecheck -w @servicepilot/web && npm run typecheck -w @servicepilot/e2e",
+    "lint": "npm run lint -w @servicepilot/api",
+    "format": "prettier --write \"apps/**/src/**/*.{ts,html,scss}\" \"e2e/**/*.ts\"",
+    "test": "npm run test -w @servicepilot/api && npm run test -w @servicepilot/web",
+    "test:integration": "npm run test:integration -w @servicepilot/api",
+    "test:e2e": "npm test -w @servicepilot/e2e",
+    "screenshots": "npm run screenshots -w @servicepilot/e2e",
+    "test:live": "npm run test:live -w @servicepilot/api",
+    "db:migrate": "npm run db:migrate -w @servicepilot/api",
+    "db:seed": "npm run db:seed -w @servicepilot/api",
+    "index:real": "npm run index:real -w @servicepilot/api",
+    "eval": "npm run eval -w @servicepilot/api --",
+    "eval:live": "npm run eval:live -w @servicepilot/api --"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7",
+    "prettier": "^3.8.1"
+  }
+}

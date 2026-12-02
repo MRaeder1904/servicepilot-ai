@@ -1,0 +1,400 @@
+@if (loadError(); as err) {
+  <div class="page">
+    <div class="callout danger" role="alert">
+      <mat-icon>error</mat-icon>
+      <div><strong>Anfrage konnte nicht geladen werden</strong><p>{{ err }}</p></div>
+    </div>
+    <p><a routerLink="/anfragen">Zurück zur Übersicht</a></p>
+  </div>
+} @else if (!detail()) {
+  <mat-progress-bar mode="indeterminate" aria-label="Anfrage wird geladen" />
+} @else {
+  @let d = detail()!;
+  @let a = analysis();
+  <div class="page workspace">
+    <header class="page-header">
+      <div>
+        <a routerLink="/anfragen" class="back"><span aria-hidden="true">←</span> Alle Anfragen</a>
+        <h1>
+          <span class="mono ref">{{ ref(d.inquiry.referenceNumber) }}</span>
+          {{ d.inquiry.subject }}
+        </h1>
+        <div class="row meta-row">
+          <app-inquiry-status [status]="d.inquiry.status" />
+          @if (dirty()) {
+            <span class="chip warning" role="status"><mat-icon aria-hidden="true">edit_note</mat-icon> Ungespeicherte Änderungen</span>
+          }
+          <span class="muted">Eingang {{ d.inquiry.createdAt | date: 'dd.MM.yyyy, HH:mm' }} · {{ d.inquiry.createdByName }}</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button mat-flat-button (click)="runAnalysis()" [disabled]="analyzing()">
+          <mat-icon>{{ auth.isDemoMode() ? 'science' : 'auto_awesome' }}</mat-icon>
+          {{ a ? 'Erneut analysieren' : auth.isDemoMode() ? 'Simulierte Analyse starten' : 'KI-Analyse starten' }}
+        </button>
+      </div>
+    </header>
+
+    @if (auth.isDemoMode()) {
+      <div class="callout demo mode-hint" role="note">
+        <mat-icon aria-hidden="true">science</mat-icon>
+        <p>
+          <strong>Demomodus</strong>
+          Analyse und Entwurf werden regelbasiert simuliert (Volltextsuche + Textbausteine aus den Quellen). Es handelt sich nicht um die
+          Antwort eines Sprachmodells.
+        </p>
+      </div>
+    }
+
+    @if (analyzing()) {
+      <div class="card card-pad analyzing" role="status" aria-live="polite">
+        <mat-progress-bar mode="indeterminate" />
+        <p>
+          <strong>Analyse läuft …</strong>
+          Anfrage wird eingeordnet, die Wissensbasis durchsucht und ein Antwortentwurf mit Quellen erstellt.
+        </p>
+      </div>
+    }
+
+    @if (d.newerAnalysisAvailable && !analyzing()) {
+      <div class="callout info" role="status">
+        <mat-icon aria-hidden="true">update</mat-icon>
+        <div class="grow">
+          <strong>Neue Analyse verfügbar</strong>
+          <p>Die neueste Analyse wurde nicht automatisch übernommen – Ihr {{ isApproved() ? 'freigegebener' : 'bestehender' }} Entwurf bleibt unverändert, bis Sie ihn bewusst ersetzen.</p>
+        </div>
+        <button mat-stroked-button (click)="adoptLatest()">Entwurf aus neuer Analyse übernehmen</button>
+      </div>
+    }
+
+    @if (isWide()) {
+      <div class="columns">
+        <section class="card column" aria-labelledby="col-inquiry"><ng-container *ngTemplateOutlet="inquiryPanel" /></section>
+        <section class="card column" aria-labelledby="col-draft"><ng-container *ngTemplateOutlet="draftPanel" /></section>
+        <section class="card column" aria-labelledby="col-sources"><ng-container *ngTemplateOutlet="sourcesPanel" /></section>
+      </div>
+    } @else {
+      <mat-tab-group class="card tabs" [selectedIndex]="tabIndex()" (selectedIndexChange)="tabIndex.set($event)" mat-stretch-tabs="false">
+        <mat-tab label="Anfrage"><div class="tab-body"><ng-container *ngTemplateOutlet="inquiryPanel" /></div></mat-tab>
+        <mat-tab [label]="dirty() ? 'Antwortentwurf •' : 'Antwortentwurf'"><div class="tab-body"><ng-container *ngTemplateOutlet="draftPanel" /></div></mat-tab>
+        <mat-tab [label]="'Quellen (' + (a?.sources?.length ?? 0) + ')'"><div class="tab-body"><ng-container *ngTemplateOutlet="sourcesPanel" /></div></mat-tab>
+      </mat-tab-group>
+    }
+
+    <!-- History & approvals -->
+    <mat-accordion class="history">
+      <mat-expansion-panel (opened)="loadHistory()">
+        <mat-expansion-panel-header>
+          <mat-panel-title><mat-icon aria-hidden="true">history</mat-icon> Verlauf, Revisionen und Freigaben</mat-panel-title>
+          <mat-panel-description>{{ d.approvals.length }} Freigabe(n) · {{ d.analyses.length }} Analyse(n)</mat-panel-description>
+        </mat-expansion-panel-header>
+        <div class="history-grid">
+          <div>
+            <h3 class="section-title">Freigaben</h3>
+            @for (ap of d.approvals; track ap.id) {
+              <details class="approval">
+                <summary>Revision {{ ap.revision }} · {{ ap.approvedAt | date: 'dd.MM.yyyy, HH:mm' }} · {{ ap.approvedByName }}</summary>
+                <pre class="approved-text">{{ ap.text }}</pre>
+              </details>
+            } @empty {
+              <p class="muted">Noch keine Freigabe.</p>
+            }
+            <h3 class="section-title">Revisionen</h3>
+            @if (revisions(); as revs) {
+              <ol class="revisions" reversed>
+                @for (r of revs; track r.revision) {
+                  <li><strong>Rev. {{ r.revision }}</strong> – {{ labels.change[r.changeType] }} · {{ r.createdAt | date: 'dd.MM.yyyy, HH:mm' }} · {{ r.createdByName }}</li>
+                } @empty {
+                  <li class="muted">Noch kein Entwurf.</li>
+                }
+              </ol>
+            } @else if (d.draft) {
+              <mat-progress-bar mode="indeterminate" />
+            } @else {
+              <p class="muted">Noch kein Entwurf.</p>
+            }
+          </div>
+          <div>
+            <h3 class="section-title">Ereignisse</h3>
+            @if (history(); as events) {
+              <ul class="events">
+                @for (e of events; track e.id) {
+                  <li>
+                    <span class="muted">{{ e.createdAt | date: 'dd.MM.yyyy, HH:mm:ss' }}</span>
+                    {{ labels.audit[e.action] ?? e.action }}
+                    @if (e.actorName) { <span class="muted">· {{ e.actorName }}</span> }
+                  </li>
+                }
+              </ul>
+            } @else {
+              <mat-progress-bar mode="indeterminate" />
+            }
+          </div>
+        </div>
+      </mat-expansion-panel>
+    </mat-accordion>
+  </div>
+
+  <!-- ===================== Panel: inquiry + detected information ===================== -->
+  <ng-template #inquiryPanel>
+    <h2 class="panel-title" id="col-inquiry"><mat-icon aria-hidden="true">mail</mat-icon> Anfrage</h2>
+    <dl class="facts">
+      <div><dt>Name</dt><dd>{{ d.inquiry.customerName || 'nicht angegeben' }}</dd></div>
+      <div><dt>Gebäude</dt><dd>{{ d.inquiry.building || 'nicht angegeben' }}</dd></div>
+      <div><dt>Wohnung</dt><dd>{{ d.inquiry.unit || 'nicht angegeben' }}</dd></div>
+    </dl>
+    <div class="message" tabindex="0" aria-label="Originalnachricht">{{ d.inquiry.message }}</div>
+
+    <h3 class="section-title detected">Erkannte Angaben</h3>
+    @if (!a) {
+      <p class="muted">Noch keine Analyse. Starten Sie die Analyse, um Kategorie, Zusammenfassung und fehlende Angaben zu erkennen.</p>
+    } @else if (a.status === 'FAILED') {
+      <p class="muted">Die letzte Analyse ist fehlgeschlagen – siehe Antwortentwurf.</p>
+    } @else {
+      <div class="detected-grid">
+        <div class="row">
+          @if (a.category) { <app-category [value]="a.category" /> }
+          @if (a.answerability) { <app-answerability [value]="a.answerability" /> }
+        </div>
+        <div>
+          <div class="label">Zusammenfassung</div>
+          <p class="summary">{{ a.summary }}</p>
+        </div>
+        @if (a.answerabilityReason) {
+          <div>
+            <div class="label">Begründung der Einstufung</div>
+            <p class="muted small">{{ a.answerabilityReason }}</p>
+          </div>
+        }
+        <div>
+          <div class="label">Fehlende Angaben</div>
+          @if (a.missingInformation?.length) {
+            <ul class="missing">
+              @for (m of a.missingInformation; track $index) { <li>{{ m }}</li> }
+            </ul>
+          } @else {
+            <p class="muted small">Keine fehlenden Angaben erkannt.</p>
+          }
+        </div>
+        @if (a.conflicts?.length) {
+          <div class="callout warning">
+            <mat-icon aria-hidden="true">compare_arrows</mat-icon>
+            <div>
+              <strong>Widersprüchliche Informationen</strong>
+              @for (c of a.conflicts; track $index) {
+                <p>{{ c.description }}</p>
+                <div class="row conflict-links">
+                  @for (sid of c.sourceIds; track sid) {
+                    <button mat-button type="button" (click)="openSourceById(sid)">Quelle ansehen</button>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+        }
+        @if (a.suspiciousInstructions?.length) {
+          <div class="callout warning" role="note">
+            <mat-icon aria-hidden="true">shield</mat-icon>
+            <div>
+              <strong>Eingebettete Anweisungen erkannt – nicht befolgt</strong>
+              <p class="small">Die folgenden Textstellen wurden als Eingabedaten behandelt:</p>
+              <ul class="small">
+                @for (s of a.suspiciousInstructions; track $index) { <li>„{{ s }}“</li> }
+              </ul>
+            </div>
+          </div>
+        }
+        <div class="feedback">
+          <span class="label">War die Analyse hilfreich?</span>
+          <button mat-icon-button type="button" (click)="sendFeedback('HELPFUL')" [class.selected]="a.feedback?.rating === 'HELPFUL'"
+            aria-label="Hilfreich" matTooltip="Hilfreich" [attr.aria-pressed]="a.feedback?.rating === 'HELPFUL'">
+            <mat-icon>thumb_up</mat-icon>
+          </button>
+          <button mat-icon-button type="button" (click)="sendFeedback('NOT_HELPFUL')" [class.selected]="a.feedback?.rating === 'NOT_HELPFUL'"
+            aria-label="Nicht hilfreich" matTooltip="Nicht hilfreich" [attr.aria-pressed]="a.feedback?.rating === 'NOT_HELPFUL'">
+            <mat-icon>thumb_down</mat-icon>
+          </button>
+        </div>
+        <p class="muted tiny">
+          {{ a.mode === 'DEMO' ? 'Simulierte Analyse (Demomodus)' : 'KI-Analyse' }} vom {{ a.createdAt | date: 'dd.MM.yyyy, HH:mm' }}
+          @if (auth.isAdmin()) { · {{ a.model }} · {{ a.promptVersion }} · <a routerLink="/auswertung">Details in der Auswertung</a> }
+        </p>
+      </div>
+    }
+  </ng-template>
+
+  <!-- ===================== Panel: editable draft ===================== -->
+  <ng-template #draftPanel>
+    <div class="panel-head">
+      <h2 class="panel-title" id="col-draft"><mat-icon aria-hidden="true">edit_document</mat-icon> Antwortentwurf</h2>
+      @if (d.draft) {
+        <mat-button-toggle-group [value]="view()" (change)="view.set($event.value)" aria-label="Ansicht" hideSingleSelectionIndicator>
+          <mat-button-toggle value="edit">{{ isApproved() ? 'Fassung' : 'Bearbeiten' }}</mat-button-toggle>
+          <mat-button-toggle value="compare">Vergleich</mat-button-toggle>
+        </mat-button-toggle-group>
+      }
+    </div>
+
+    @if (a?.status === 'FAILED' && !analyzing()) {
+      <div class="callout danger" role="alert">
+        <mat-icon aria-hidden="true">cloud_off</mat-icon>
+        <div class="grow">
+          <strong>{{ errorTitle(a?.errorCode) }}</strong>
+          <p>{{ a?.errorMessage }}</p>
+          <p class="small">Es wurde kein Entwurf erzeugt{{ d.draft ? ' – Ihr bisheriger Entwurf bleibt unverändert' : '' }}. Im KI-Modus wird nicht auf simulierte Ergebnisse ausgewichen.</p>
+        </div>
+        <button mat-stroked-button (click)="runAnalysis()">Erneut versuchen</button>
+      </div>
+    }
+
+    @if (!d.draft) {
+      @if (!a && !analyzing()) {
+        <app-empty-state icon="auto_awesome" title="Noch kein Antwortentwurf"
+          text="Starten Sie die Analyse. Danach erscheint hier ein Entwurf, den Sie prüfen, bearbeiten und freigeben können.">
+          <button mat-flat-button (click)="runAnalysis()">{{ auth.isDemoMode() ? 'Simulierte Analyse starten' : 'KI-Analyse starten' }}</button>
+        </app-empty-state>
+      }
+    } @else {
+      @let draft = d.draft;
+      @if (conflict(); as c) {
+        <div class="callout danger" role="alert">
+          <mat-icon aria-hidden="true">sync_problem</mat-icon>
+          <div class="grow">
+            <strong>Der Entwurf wurde zwischenzeitlich geändert</strong>
+            <p>{{ c.updatedBy ? c.updatedBy + ' hat' : 'Jemand hat' }} eine neuere Fassung gespeichert (Revision {{ c.currentRevision }}). Ihre Änderungen sind noch im Editor.</p>
+            <div class="row">
+              <button mat-stroked-button (click)="reloadDiscardingChanges()">Aktuellen Stand laden</button>
+              <button mat-button (click)="overwriteWithMine()">Meine Fassung trotzdem speichern</button>
+            </div>
+          </div>
+        </div>
+      }
+
+      @if (isApproved()) {
+        <div class="callout success" role="status">
+          <mat-icon aria-hidden="true">verified</mat-icon>
+          <div class="grow">
+            <strong>Antwort freigegeben</strong>
+            <p>Am {{ draft.approvedAt | date: 'dd.MM.yyyy' }} um {{ draft.approvedAt | date: 'HH:mm' }} Uhr von {{ draft.approvedByName }} (Revision {{ draft.approvedRevision }}). Es wurde nichts versendet.</p>
+          </div>
+          <button mat-button (click)="reopen()">Erneut bearbeiten</button>
+        </div>
+      }
+
+      @if (view() === 'compare') {
+        <div class="compare">
+          <p class="muted small">Vergleich: Originalentwurf der Analyse ↔ {{ dirty() ? 'aktueller Editorinhalt (ungespeichert)' : 'gespeicherte Fassung' }}</p>
+          <app-diff-view [before]="draft.originalText" [after]="editorText()" />
+        </div>
+      } @else {
+        @if (a?.basisNotice) {
+          <div class="callout warning" role="note"><mat-icon aria-hidden="true">info</mat-icon><p><strong>Hinweis zur Wissensgrundlage</strong>{{ a?.basisNotice }}</p></div>
+        }
+        @if (isApproved()) {
+          <div class="approved-view" tabindex="0" aria-label="Freigegebene Fassung">{{ draft.currentText }}</div>
+        } @else {
+          <label class="visually-hidden" for="draft-editor">Antwortentwurf bearbeiten</label>
+          <textarea
+            id="draft-editor"
+            class="editor"
+            cdkTextareaAutosize
+            cdkAutosizeMinRows="14"
+            [value]="editorText()"
+            (input)="editorText.set($any($event.target).value)"
+            (keydown)="onEditorKeydown($event)"
+            [attr.aria-describedby]="'draft-status'"
+          ></textarea>
+        }
+      }
+
+      @if (warnings().length) {
+        <details class="warnings">
+          <summary><mat-icon aria-hidden="true">report</mat-icon> {{ warnings().length }} Prüfhinweis(e) zum Entwurf</summary>
+          <ul>
+            @for (w of warnings(); track $index) { <li [class.warn]="w.severity === 'warning'">{{ w.message }}</li> }
+          </ul>
+        </details>
+      }
+
+      <div class="draft-footer">
+        <span id="draft-status" class="muted small">
+          Revision {{ draft.revision }} · zuletzt geändert {{ draft.updatedAt | date: 'dd.MM.yyyy, HH:mm' }}{{ draft.updatedByName ? ' von ' + draft.updatedByName : '' }}
+        </span>
+        <span class="spacer"></span>
+        @if (!isApproved()) {
+          <button mat-stroked-button (click)="save()" [disabled]="!dirty() || saving()" matTooltip="Speichern (Strg+S)">
+            <mat-icon>save</mat-icon> {{ saving() ? 'Speichert …' : 'Speichern' }}
+          </button>
+          <button mat-flat-button (click)="approve()" [disabled]="dirty() || approving() || !editorText().trim()"
+            [matTooltip]="dirty() ? 'Bitte zuerst speichern – freigegeben wird genau die gespeicherte Fassung.' : ''">
+            <mat-icon>task_alt</mat-icon> Freigeben
+          </button>
+        }
+      </div>
+    }
+  </ng-template>
+
+  <!-- ===================== Panel: sources ===================== -->
+  <ng-template #sourcesPanel>
+    <h2 class="panel-title" id="col-sources"><mat-icon aria-hidden="true">library_books</mat-icon> Quellen</h2>
+    @if (!a || a.status === 'FAILED') {
+      <p class="muted">Quellen erscheinen nach einer erfolgreichen Analyse.</p>
+    } @else {
+      @if (noBasis()) {
+        <div class="callout warning" role="status">
+          <mat-icon aria-hidden="true">search_off</mat-icon>
+          <div>
+            <strong>Keine passende Wissensgrundlage</strong>
+            <p>Die Wissensbasis enthält zu dieser Anfrage {{ a.sources.length ? 'keine ausreichend belegbaren' : 'keine passenden' }} Informationen. Bitte beantworten Sie die Anfrage manuell oder ergänzen Sie die Wissensbasis.</p>
+          </div>
+        </div>
+      }
+
+      @if (validClaims().length) {
+        <h3 class="section-title">Belegte Aussagen ({{ validClaims().length }})</h3>
+        <ul class="claims">
+          @for (c of validClaims(); track $index) {
+            <li>
+              <button type="button" class="claim" (click)="openSourceById(c.sourceId)">
+                <span class="claim-text">{{ c.statement }}</span>
+                <span class="claim-quote">„{{ c.quote }}“</span>
+                <span class="claim-meta"><mat-icon aria-hidden="true">check_circle</mat-icon> {{ c.source?.documentTitle }} · v{{ c.source?.versionNumber }} · {{ c.source?.location }}</span>
+              </button>
+            </li>
+          }
+        </ul>
+        <p class="muted tiny">Formale Prüfung: Die Quelle war Teil des Kontexts und das Zitat steht wörtlich im Abschnitt. Ob die Aussage inhaltlich zutrifft, prüfen Sie bitte selbst.</p>
+      }
+
+      @if (invalidClaims().length) {
+        <details class="rejected">
+          <summary><mat-icon aria-hidden="true">block</mat-icon> {{ invalidClaims().length }} verworfene Quellenangabe(n)</summary>
+          <ul>
+            @for (c of invalidClaims(); track $index) {
+              <li><strong>{{ labels.citation[c.status] }}:</strong> {{ c.statement }} <span class="muted">„{{ c.quote }}“</span></li>
+            }
+          </ul>
+          <p class="muted tiny">Diese Angaben werden nicht als geprüfte Quellen angezeigt.</p>
+        </details>
+      }
+
+      @if (a.sources.length) {
+        <h3 class="section-title">Gefundene Abschnitte ({{ a.sources.length }})</h3>
+        <ul class="sources">
+          @for (s of a.sources; track s.chunkId) {
+            <li>
+              <button type="button" class="source" (click)="openSource(s)" [attr.aria-label]="'Quelle ' + s.documentTitle + ', ' + s.location + ' öffnen'">
+                <span class="source-head">
+                  <span class="source-title">{{ s.documentTitle }}</span>
+                  @if (s.cited) { <span class="chip success">zitiert</span> }
+                </span>
+                <span class="source-meta muted">Version {{ s.versionNumber }} · {{ s.location }} · Relevanz {{ scorePercent(s.score) }}</span>
+                <span class="source-excerpt">{{ s.content }}</span>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    }
+  </ng-template>
+}

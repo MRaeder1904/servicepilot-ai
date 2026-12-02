@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.angular/
+coverage/
+*.tsbuildinfo
+.env
+.env.local
+storage/
+test-results/
+playwright-report/
+blob-report/
+e2e/.auth/
+*.log
+.DS_Store
+Thumbs.db
+
+# Lokale Werkzeugkonfiguration (Claude Code)
+.claude/
