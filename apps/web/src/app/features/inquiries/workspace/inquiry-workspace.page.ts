@@ -93,6 +93,8 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
   protected readonly analyzing = signal(false);
   protected readonly saving = signal(false);
   protected readonly approving = signal(false);
+  protected readonly savingMailDraft = signal(false);
+  protected readonly mailEnabled = computed(() => this.auth.systemInfo()?.mailEnabled ?? false);
   protected readonly editorText = signal('');
   protected readonly view = signal<'edit' | 'compare'>('edit');
   protected readonly conflict = signal<ConflictInfo | null>(null);
@@ -266,6 +268,35 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
       next: () => this.load(this.id()),
       error: (err) => this.handleWriteError(err),
     });
+  }
+
+  /** Stores the approved version as reply draft in the mailbox. Nothing is sent. */
+  protected async saveMailDraft(): Promise<void> {
+    const d = this.draft();
+    const mail = this.detail()?.email;
+    if (!d || !mail || d.status !== 'APPROVED') return;
+    const ok = await confirmAction(this.dialog, {
+      title: 'Als Entwurf ins Postfach legen?',
+      message: `Die freigegebene Fassung (Revision ${d.approvedRevision}) wird als Antwort an ${mail.replyToAddress ?? mail.fromAddress} im Entwurfsordner des Postfachs gespeichert.\n\nEs wird nichts versendet: Prüfen und senden Sie die Antwort in Ihrem E-Mail-Programm.`,
+      confirmLabel: 'Entwurf ablegen',
+    });
+    if (!ok) return;
+    this.savingMailDraft.set(true);
+    this.api
+      .saveMailDraft(this.id(), d.revision)
+      .pipe(finalize(() => this.savingMailDraft.set(false)))
+      .subscribe({
+        next: (email) => {
+          const current = this.detail();
+          if (current) this.detail.set({ ...current, email });
+          this.notify.success('Antwort als Entwurf im Postfach abgelegt – es wurde nichts versendet.');
+        },
+        error: (err) => {
+          this.notify.error(err);
+          // The draft state changed meanwhile (e.g. reopened or already stored by someone else).
+          if (['REVISION_CONFLICT', 'MAIL_DRAFT_EXISTS', 'DRAFT_NOT_APPROVED'].includes(toApiError(err).code)) this.load(this.id());
+        },
+      });
   }
 
   /** Loads the current server state into the editor (own unsaved changes are discarded). */

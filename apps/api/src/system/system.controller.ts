@@ -56,6 +56,8 @@ export class SystemController {
       uploadMaxBytes: this.config.env.UPLOAD_MAX_BYTES,
       // Which external provider answers in REAL mode (shown in the navigation); null in DEMO.
       aiProvider: this.config.mode === 'REAL' ? this.config.ai.label : null,
+      // Shows "Postfach abrufen" and "Als Entwurf ins Postfach legen" in the UI.
+      mailEnabled: this.config.mail.enabled,
     };
   }
 
@@ -122,6 +124,8 @@ export class SystemController {
         uploadMaxBytes: env.UPLOAD_MAX_BYTES,
       },
       evaluation: { datasetVersion: await this.dataset.currentVersion() },
+      // Without the password; nothing is sent from this mailbox (drafts only).
+      mail: this.config.mail.enabled ? this.config.mail : { enabled: false },
       pricing: this.config.pricing,
       security: {
         demoAccountsEnabled: env.DEMO_ACCOUNTS_ENABLED,

@@ -7,6 +7,7 @@ import { Page } from '../common/validation.js';
 import { DB, type Database } from '../database/database.module.js';
 import { analysisRuns, evalCases, inquiries, users } from '../database/schema.js';
 import { DatasetService } from '../evaluation/dataset.service.js';
+import { loadMailInfo } from '../mail/mail-info.js';
 import { AnalysisRunsService } from './analysis-runs.service.js';
 import { DraftsService } from './drafts.service.js';
 import { CreateInquiryDto, ListInquiriesQuery } from './inquiries.schemas.js';
@@ -61,6 +62,7 @@ export class InquiriesService {
           building: inquiries.building,
           unit: inquiries.unit,
           status: inquiries.status,
+          source: inquiries.source,
           createdAt: inquiries.createdAt,
           updatedAt: inquiries.updatedAt,
           createdByName: users.displayName,
@@ -70,7 +72,7 @@ export class InquiriesService {
           latestAnalysisMode: latest.mode,
         })
         .from(inquiries)
-        .innerJoin(users, eq(users.id, inquiries.createdBy))
+        .leftJoin(users, eq(users.id, inquiries.createdBy))
         .leftJoin(latest, eq(latest.inquiryId, inquiries.id))
         .where(where)
         .orderBy(desc(inquiries.createdAt))
@@ -86,18 +88,21 @@ export class InquiriesService {
     const [row] = await this.db
       .select({ inquiry: inquiries, createdByName: users.displayName })
       .from(inquiries)
-      .innerJoin(users, eq(users.id, inquiries.createdBy))
+      .leftJoin(users, eq(users.id, inquiries.createdBy))
       .where(eq(inquiries.id, id));
     if (!row) throw notFound('Anfrage nicht gefunden.');
     const latestId = await this.runs.latestId(id);
-    const [draft, analyses, approvalList, latestAnalysis] = await Promise.all([
+    const [draft, analyses, approvalList, latestAnalysis, email] = await Promise.all([
       this.drafts.get(id),
       this.runs.listForInquiry(id),
       this.drafts.approvals(id),
       latestId ? this.runs.getView(latestId, user.id) : Promise.resolve(null),
+      row.inquiry.source === 'EMAIL' ? loadMailInfo(this.db, id) : Promise.resolve(null),
     ]);
     return {
       inquiry: { ...row.inquiry, createdByName: row.createdByName },
+      /** E-mail origin and draft state in the mailbox; null for inquiries entered in the form. */
+      email,
       draft,
       latestAnalysis,
       analyses,

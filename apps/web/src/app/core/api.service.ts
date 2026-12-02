@@ -14,9 +14,12 @@ import {
   HistoryEvent,
   Inquiry,
   InquiryDetail,
+  InquiryEmail,
   InquiryListItem,
   InquirySample,
   KnowledgeCategory,
+  MailFetchSummary,
+  MailStatus,
   Page,
   SystemConfig,
 } from './models';
@@ -90,6 +93,17 @@ export class ApiService {
   }
   revisions(inquiryId: string): Observable<DraftRevision[]> {
     return this.http.get<DraftRevision[]>(`/api/inquiries/${inquiryId}/draft/revisions`);
+  }
+
+  // Mailbox (no sending: e-mails are read, approved replies become drafts) ----
+  fetchMail(): Observable<MailFetchSummary> {
+    return this.http.post<MailFetchSummary>('/api/mail/fetch', {});
+  }
+  mailStatus(): Observable<MailStatus> {
+    return this.http.get<MailStatus>('/api/mail/status');
+  }
+  saveMailDraft(inquiryId: string, expectedRevision: number): Observable<InquiryEmail> {
+    return this.http.post<InquiryEmail>(`/api/inquiries/${inquiryId}/mail-draft`, { expectedRevision });
   }
 
   // Knowledge base ----------------------------------------------------------

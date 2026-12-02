@@ -1,15 +1,16 @@
+import { DatePipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { ApiService } from '../../core/api.service';
 import { toApiError } from '../../core/http';
-import { SystemConfig } from '../../core/models';
+import { MailStatus, SystemConfig } from '../../core/models';
 import { NotifyService } from '../../core/notify.service';
 
 @Component({
   selector: 'app-settings-page',
-  imports: [MatButtonModule, MatIconModule, MatProgressBarModule],
+  imports: [DatePipe, MatButtonModule, MatIconModule, MatProgressBarModule],
   template: `
     <div class="page">
       <header class="page-header">
@@ -102,6 +103,32 @@ import { NotifyService } from '../../core/notify.service';
           </section>
 
           <section class="card card-pad">
+            <h2 class="section-title">E-Mail-Postfach</h2>
+            @if (c.mail.enabled) {
+              <dl>
+                <dt>Server</dt><dd>{{ c.mail.host }}:{{ c.mail.port }} · {{ securityLabels[c.mail.security] }}</dd>
+                <dt>Konto</dt><dd>{{ c.mail.user }} · Passwort {{ c.mail.passwordConfigured ? 'gesetzt (nur im Backend)' : 'fehlt' }}</dd>
+                <dt>Ordner</dt><dd>Eingang „{{ c.mail.inboxFolder }}“ · Entwürfe {{ c.mail.draftsFolder ? '„' + c.mail.draftsFolder + '“' : 'automatisch erkannt' }}</dd>
+                <dt>Absender der Entwürfe</dt><dd>{{ c.mail.fromName }} &lt;{{ c.mail.fromAddress }}&gt;</dd>
+                <dt>Abruf</dt><dd>{{ c.mail.pollIntervalSec ? 'automatisch alle ' + c.mail.pollIntervalSec + ' s' : 'nur über „Postfach abrufen“' }} · höchstens {{ c.mail.fetchLimit }} je Abruf</dd>
+                <dt>Versand</dt><dd>keiner – Antworten werden nur als Entwurf abgelegt</dd>
+                @if (mailStatus(); as s) {
+                  <dt>Letzter Abruf</dt>
+                  <dd>{{ s.lastFetch ? (s.lastFetch.fetchedAt | date: 'dd.MM.yyyy, HH:mm') + ' · ' + s.lastFetch.imported + ' übernommen' : 'seit dem Start noch keiner' }}</dd>
+                }
+              </dl>
+              @if (mailStatus()?.lastError; as err) {
+                <div class="callout danger" role="alert">
+                  <mat-icon>cloud_off</mat-icon>
+                  <p><strong>Letzter Abruf fehlgeschlagen ({{ err.at | date: 'dd.MM.yyyy, HH:mm' }})</strong>{{ err.message }}</p>
+                </div>
+              }
+            } @else {
+              <p class="muted small">Nicht aktiviert (MAIL_ENABLED=false). Anfragen werden über das Formular erfasst.</p>
+            }
+          </section>
+
+          <section class="card card-pad">
             <h2 class="section-title">Datenbestand</h2>
             <dl>
               <dt>Dokumente (durchsuchbar)</dt><dd>{{ c.counts['documents'] }} ({{ c.counts['searchable_documents'] }})</dd>
@@ -133,15 +160,23 @@ export class SettingsPage {
   private readonly api = inject(ApiService);
   private readonly notify = inject(NotifyService);
   protected readonly config = signal<SystemConfig | null>(null);
+  protected readonly mailStatus = signal<MailStatus | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly indexing = signal(false);
+  protected readonly securityLabels = { tls: 'TLS', starttls: 'STARTTLS', none: 'unverschlüsselt (lokales Testpostfach)' };
 
   constructor() {
     this.load();
   }
 
   private load(): void {
-    this.api.systemConfig().subscribe({ next: (c) => this.config.set(c), error: (e) => this.error.set(toApiError(e).message) });
+    this.api.systemConfig().subscribe({
+      next: (c) => {
+        this.config.set(c);
+        if (c.mail.enabled) this.api.mailStatus().subscribe({ next: (s) => this.mailStatus.set(s), error: () => this.mailStatus.set(null) });
+      },
+      error: (e) => this.error.set(toApiError(e).message),
+    });
   }
 
   protected reindex(): void {

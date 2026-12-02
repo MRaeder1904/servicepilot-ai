@@ -19,6 +19,7 @@
     "db:migrate": "nest build && node dist/cli/migrate.js",
     "db:seed": "nest build && node dist/cli/seed.js",
     "index:real": "nest build && node dist/cli/index-real.js",
+    "mail:demo": "nest build && node dist/cli/mail-demo.js",
     "eval": "nest build && node dist/cli/eval.js",
     "eval:live": "nest build && node dist/cli/eval.js --live",
     "fixtures:pdf": "node scripts/generate-sample-pdfs.mjs"
@@ -33,6 +34,9 @@
     "cookie-parser": "^1.4.7",
     "drizzle-orm": "^0.45.4",
     "helmet": "^8.3.0",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.1",
+    "nodemailer": "^10.6.2",
     "openai": "^7.66.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",

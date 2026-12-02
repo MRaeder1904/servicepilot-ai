@@ -6,6 +6,7 @@
 erDiagram
   users ||--o{ sessions : "hat"
   users ||--o{ inquiries : "erfasst"
+  inquiries ||--o| inquiry_emails : "Herkunft E-Mail"
   documents ||--o{ document_versions : "Versionen"
   documents |o--o| document_versions : "active_version_id"
   document_versions ||--o{ chunks : "Abschnitte"
@@ -31,6 +32,8 @@ erDiagram
 | `chunks` | Text, Überschriftenpfad, Seiten- bzw. Zeilenbereich, generierte `tsvector`-Spalte (german) mit GIN-Index |
 | `embedding_spaces` | eindeutig je Anbieter + Modell + Dimension + Vorverarbeitung + Eingabeformat |
 | `chunk_embeddings` | dimensionsloser `vector` + `dimension` mit `CHECK (vector_dims(embedding) = dimension)`; PK (chunk, space) ⇒ idempotente Indexierung |
+| `inquiries` | Betreff, Text, Kundenname, Gebäude/Wohnung, Status; `source` = `MANUAL` oder `EMAIL`; `created_by` ist bei E-Mail-Anfragen leer |
+| `inquiry_emails` | nur bei `source = EMAIL`: `message_key` (Message-ID, sonst SHA-256 der Rohdaten; UNIQUE ⇒ keine Doppelübernahme), Absender, Reply-To, Betreff, `Message-ID`/`References` für den Antwort-Thread, Empfangszeit, Anhangzahl, gekürzt-Kennzeichen; abgelegter Entwurf (Revision, Zeitpunkt, Benutzer, Ordner, Message-ID) |
 | `analysis_runs` | Modus, Anbieter, Modell, Promptversion, Retrieval-Details, validiertes Ergebnis, Hinweise, Token (Input, davon gecacht/Cache-Schreiben, Output, davon Reasoning), Dauer, Rohausgabe (nur Admin-API) |
 | `analysis_sources` | genau die Abschnitte, die der Generator erhalten hat, mit Rang, Score, `cited` |
 | `reply_drafts` | Original (Analyse) und aktuelle Fassung, `revision` für optimistisches Locking, Freigabestatus |
@@ -55,6 +58,35 @@ erDiagram
 7. **Eine Transaktion**: alte Chunks der Version löschen, neue Chunks und Embeddings einfügen, Version
    `READY`, Dokument auf diese Version aktivieren (nur wenn sie neuer ist als die aktive). Fehler ⇒
    `FAILED` ohne Teilergebnisse; „Erneut verarbeiten“ ist dadurch idempotent.
+
+## Postfach (IMAP, optional)
+
+Modul `apps/api/src/mail/`. Nur aktiv mit `MAIL_ENABLED=true`, sonst antworten die Endpunkte mit
+409 `MAIL_DISABLED`. Es gibt **keinen** Versandweg: weder SMTP noch eine Sendefunktion; Nodemailer
+wird nur zum Zusammensetzen der Entwurfsnachricht verwendet (`MailComposer`).
+
+| Baustein | Aufgabe |
+|---|---|
+| `MailboxClient` / `ImapMailbox` | Schnittstelle zum Postfach (imapflow): ungelesene Nachrichten lesen, als gelesen markieren, Entwurf per `APPEND` mit `\Draft` ablegen, Entwurfsordner finden bzw. anlegen. Eine Verbindung je Vorgang, Zeitlimits, TLS-Zertifikatsprüfung bleibt an. Fehler ⇒ 502 `MAIL_AUTH_FAILED`, `MAIL_FOLDER_NOT_FOUND`, `MAIL_TLS_FAILED`, `MAIL_UNAVAILABLE` (Details nur im Log) |
+| `mail-message.ts` | reine Funktionen: Parsen (mailparser, HTML ⇒ Text), Überspringen (automatische Antworten, Listen, eigene Adresse), Normalisieren/Kürzen, Antwort-Betreff, Entwurf mit `In-Reply-To`/`References` |
+| `MailImportService` | Abruf: höchstens ein Lauf gleichzeitig (weitere Aufrufe warten auf denselben Lauf); je Nachricht eine Transaktion (Anfrage + `inquiry_emails` + Audit); danach alle verarbeiteten Nachrichten als gelesen markieren; letzter Abruf/Fehler im Speicher für die Einstellungsseite |
+| `MailDraftsService` | Entwurf ablegen: Zeile in `inquiry_emails` gesperrt (`FOR UPDATE`), Prüfungen (E-Mail-Anfrage, freigegeben, erwartete Revision, noch nicht abgelegt), Text aus `approvals`, `APPEND`, Vermerk + Audit |
+| `MailPoller` | optionaler Abruf im Intervall (`MAIL_POLL_INTERVAL_SEC`, nur mit `WORKER_ENABLED`); wartet beim Herunterfahren auf einen laufenden Abruf |
+
+**Wiederholbarkeit:** Wird eine Nachricht übernommen, aber das Markieren als gelesen scheitert
+(Verbindungsabbruch), findet der nächste Abruf sie erneut und überspringt sie über den eindeutigen
+`message_key` als Dublette. Umgekehrt gilt beim Entwurf: IMAP kennt keine Transaktion. Scheitert nach
+erfolgreichem `APPEND` das Speichern in der Datenbank, liegt der Entwurf im Postfach, ohne vermerkt
+zu sein; ein erneuter Versuch legt ihn dann ein zweites Mal ab. Die Zeilensperre verhindert nur
+gleichzeitige Doppelablagen.
+
+**Inhalte aus E-Mails** sind Daten wie jede erfasste Anfrage: gleiche Prompt-Injection-Maßnahmen,
+keine automatische Analyse, keine Verarbeitung von Anhängen. Unverschlüsselte Verbindungen
+(`MAIL_IMAP_SECURITY=none`) lehnt das Env-Schema für andere Hosts als das lokale Testpostfach ab.
+
+**Tests:** Unit-Tests für die reinen Funktionen; Integrationstests gegen ein echtes IMAP-Testpostfach
+(GreenMail, eigenes Konto, wird vor jedem Test geleert); ein Playwright-Test vom Eingang bis zum
+Entwurf im Postfach.
 
 ## KI-Anbieter
 
@@ -129,7 +161,7 @@ belegten Claim ⇒ „teilweise“ (jeweils mit Hinweis).
 | Rollen | globaler `RolesGuard`, Controller/Endpunkte mit `@Roles(...)`; E2E prüft direkte API-Aufrufe |
 | Rate-Limit | Login: 30 Versuche/Minute je IP |
 | Header | Helmet (API), nginx: CSP ohne Inline-Skripte/Drittanbieter, `X-Frame-Options: DENY`, `nosniff` |
-| Geheimnisse | API-Schlüssel nur im Backend; `.env` ist git-ignoriert; `.env.example` ohne echte Werte |
+| Geheimnisse | API-Schlüssel und Postfach-Passwort nur im Backend (die Einstellungen zeigen nur „gesetzt“); `.env` ist git-ignoriert; `.env.example` ohne echte Werte (das Passwort dort gehört zum lokalen Testpostfach) |
 | Container | API als Benutzer `node`, nginx unprivilegiert; Ports nur an `127.0.0.1` |
 
 ## REST-API (Überblick)
@@ -144,12 +176,14 @@ Alle Pfade unter `/api`, vollständig in OpenAPI (`/api/docs`, `/api/openapi.jso
 | `POST /inquiries/:id/analyses`, `GET /inquiries/:id/analyses`, `GET /analyses/:id`, `PUT /analyses/:id/feedback` | SUPPORT, ADMIN | Analysen, Feedback |
 | `PUT /inquiries/:id/draft`, `POST …/draft/approve`, `…/reopen`, `…/adopt`, `GET …/draft/revisions` | SUPPORT, ADMIN | Entwurf (409 `REVISION_CONFLICT` / `DRAFT_APPROVED`) |
 | `GET /chunks/:id`, `GET /documents/:id/versions/:vid/file` | SUPPORT, ADMIN | Quellenansicht, Originaldatei |
+| `POST /mail/fetch`, `GET /mail/status`, `POST /inquiries/:id/mail-draft` | SUPPORT, ADMIN | Postfach abrufen, Status, freigegebene Antwort als Entwurf ablegen (409 `MAIL_DISABLED` / `NOT_FROM_EMAIL` / `DRAFT_NOT_APPROVED` / `REVISION_CONFLICT` / `MAIL_DRAFT_EXISTS`) |
 | `GET/POST /documents`, `GET/PATCH /documents/:id`, `POST …/archive`, `…/activate`, `…/versions`, `…/versions/:vid/reprocess` | ADMIN | Wissensbasis |
 | `GET /analyses/:id/raw` | ADMIN | Rohausgabe des Modells |
 | `GET /evaluation/dataset`, `GET/POST /evaluation/runs`, `GET /evaluation/runs/:id`, `PUT /evaluation/results/:id/rating` | ADMIN | Evaluation |
 | `GET /system/config`, `POST /system/reindex` | ADMIN | Konfiguration, Indexierung |
 
 Fehlerformat: `{ statusCode, code, message, details? }` mit deutschen Meldungen (400 Validierung,
-401, 403, 404, 409 Konflikte, 413 Datei zu groß, 422 Dateiinhalt, 429 Rate-Limit).
+401, 403, 404, 409 Konflikte, 413 Datei zu groß, 422 Dateiinhalt, 429 Rate-Limit, 502 Postfach
+nicht erreichbar bzw. Anmeldung abgelehnt).
 Analyseläufe sind eigene Ressourcen: `POST …/analyses` liefert 201 mit `status: SUCCEEDED | FAILED`
 und – bei Anbieterfehlern – `errorCode`/`errorMessage`.

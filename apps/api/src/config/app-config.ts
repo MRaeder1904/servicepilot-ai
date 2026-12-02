@@ -64,6 +64,25 @@ export class AppConfig {
     };
   }
 
+  /** Mailbox settings (no password). The mailbox is only read and receives drafts – nothing is sent. */
+  get mail() {
+    const e = this.env;
+    return {
+      enabled: e.MAIL_ENABLED,
+      host: e.MAIL_IMAP_HOST ?? null,
+      port: e.MAIL_IMAP_PORT,
+      security: e.MAIL_IMAP_SECURITY,
+      user: e.MAIL_IMAP_USER ?? null,
+      passwordConfigured: !!e.MAIL_IMAP_PASSWORD,
+      inboxFolder: e.MAIL_INBOX_FOLDER,
+      draftsFolder: e.MAIL_DRAFTS_FOLDER ?? null,
+      fromAddress: e.MAIL_FROM_ADDRESS ?? null,
+      fromName: e.MAIL_FROM_NAME,
+      pollIntervalSec: e.MAIL_POLL_INTERVAL_SEC,
+      fetchLimit: e.MAIL_FETCH_LIMIT,
+    };
+  }
+
   /** Settings of the AI provider used in REAL mode (provider-neutral view, no secrets). */
   get ai() {
     const e = this.env;

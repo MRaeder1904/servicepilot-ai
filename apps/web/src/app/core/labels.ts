@@ -4,6 +4,8 @@ import {
   CitationStatus,
   InquiryStatus,
   KnowledgeCategory,
+  MailFetchSummary,
+  MailSkipReason,
   VersionStatus,
 } from './models';
 
@@ -54,6 +56,8 @@ export const CITATION_STATUS_LABELS: Record<CitationStatus, string> = {
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'inquiry.created': 'Anfrage erfasst',
+  'inquiry.imported': 'Aus dem Postfach übernommen',
+  'mail.draft_saved': 'Als Entwurf ins Postfach gelegt',
   'analysis.completed': 'Analyse abgeschlossen',
   'analysis.failed': 'Analyse fehlgeschlagen',
   'analysis.feedback': 'Feedback gegeben',
@@ -83,6 +87,27 @@ export const ERROR_HINTS: Record<string, string> = {
   INVALID_MODEL_OUTPUT: 'Ungültige Modellantwort verworfen',
   EMBEDDING_INVALID: 'Ungültige Embeddings',
 };
+
+export const MAIL_SKIP_LABELS: Record<MailSkipReason, string> = {
+  AUTO_REPLY: 'automatische Antwort',
+  BULK: 'Massen-E-Mail',
+  OWN_ADDRESS: 'eigene Adresse',
+  NO_SENDER: 'ohne Absender',
+  DUPLICATE: 'bereits übernommen',
+  UNREADABLE: 'nicht lesbar',
+};
+
+/** One-line result of a mailbox fetch for the notification. */
+export function mailFetchMessage(s: MailFetchSummary): string {
+  const parts = [
+    s.imported === 0 ? 'Keine neuen E-Mails.' : s.imported === 1 ? '1 E-Mail als Anfrage übernommen.' : `${s.imported} E-Mails als Anfragen übernommen.`,
+  ];
+  const skipped = (Object.entries(s.skipped) as [MailSkipReason, number][]).filter(([, n]) => n > 0);
+  if (skipped.length) parts.push(`Übersprungen: ${skipped.map(([r, n]) => `${n} ${MAIL_SKIP_LABELS[r]}`).join(', ')}.`);
+  if (s.tooLarge) parts.push(`${s.tooLarge} zu große E-Mail(s) bitte im Postfach bearbeiten.`);
+  if (s.moreAvailable) parts.push('Weitere ungelesene E-Mails – bitte erneut abrufen.');
+  return parts.join(' ');
+}
 
 export function errorTitle(code: string | null | undefined): string {
   if (!code) return 'Analyse fehlgeschlagen';

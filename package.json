@@ -20,7 +20,7 @@
     "logs": "docker compose logs -f api",
     "reset": "docker compose down -v",
     "dev": "concurrently -n db,api,web -c gray,blue,magenta \"npm:dev:db\" \"npm:dev:api\" \"npm:dev:web\"",
-    "dev:db": "docker compose up -d db --wait",
+    "dev:db": "docker compose up -d db mail --wait",
     "dev:api": "npm run start:dev -w @servicepilot/api",
     "dev:web": "npm start -w @servicepilot/web",
     "build": "npm run build -w @servicepilot/api && npm run build -w @servicepilot/web",
@@ -35,6 +35,7 @@
     "db:migrate": "npm run db:migrate -w @servicepilot/api",
     "db:seed": "npm run db:seed -w @servicepilot/api",
     "index:real": "npm run index:real -w @servicepilot/api",
+    "mail:demo": "docker compose exec api node dist/cli/mail-demo.js",
     "eval": "npm run eval -w @servicepilot/api --",
     "eval:live": "npm run eval:live -w @servicepilot/api --"
   },

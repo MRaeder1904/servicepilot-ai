@@ -368,3 +368,25 @@ h1 .ref {
   line-height: 1.7;
   font-size: 0.88rem;
 }
+
+// Mailbox origin and reply draft ---------------------------------------------------
+.mail-facts {
+  /* One fact per row: e-mail addresses are long and wrap badly in the narrow two-column grid. */
+  grid-template-columns: minmax(0, 1fr);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--sp-border);
+  dd {
+    overflow-wrap: anywhere;
+  }
+}
+
+.mail-draft {
+  flex-wrap: wrap;
+  .grow {
+    min-width: 220px;
+  }
+  .small {
+    margin-top: 4px;
+    font-size: 0.85rem;
+  }
+}

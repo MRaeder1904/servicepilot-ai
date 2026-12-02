@@ -105,6 +105,16 @@ if (env.DEMO_ACCOUNTS_ENABLED === 'true' || env.DEMO_ACCOUNTS_ENABLED === '1') {
   console.log(`    Support: support@servicepilot.demo / ${env.DEMO_SUPPORT_PASSWORD || 'Demo-Support-2026!'}`);
   console.log(`    Admin:   admin@servicepilot.demo / ${env.DEMO_ADMIN_PASSWORD || 'Demo-Admin-2026!'}`);
 }
+if (env.MAIL_ENABLED === 'true' || env.MAIL_ENABLED === '1') {
+  const host = env.MAIL_IMAP_HOST || '–';
+  console.log(`  Postfach: ${host}:${env.MAIL_IMAP_PORT || 993} – abrufen in der Anfragenliste, es wird nichts versendet`);
+  const profiles = (env.COMPOSE_PROFILES || '').split(',').map((p) => p.trim());
+  if (host === 'mail' && !profiles.includes('mail')) {
+    console.log('  ⚠ MAIL_IMAP_HOST=mail, aber das Testpostfach läuft nicht: COMPOSE_PROFILES=mail in .env setzen und npm start erneut ausführen.');
+  } else if (host === 'mail') {
+    console.log('  Beispiel-E-Mails ins Testpostfach legen: npm run mail:demo');
+  }
+}
 console.log('  Stoppen: npm run stop · Logs: npm run logs · Alles zurücksetzen: npm run reset\n');
 
 if (process.stdout.isTTY && !process.env.CI) {

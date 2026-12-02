@@ -45,8 +45,23 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      # Lokales Testpostfach (nur IMAP, keine Zustellung nach außen) für die Postfach-Integrationstests.
+      mail:
+        image: greenmail/standalone:2.1.15
+        env:
+          GREENMAIL_OPTS: >-
+            -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email
+            -Dgreenmail.users=service:servicepilot-test@musterhaus.test,inttest:inttest-2026@musterhaus.test
+        ports: ['3143:3143']
+        options: >-
+          --health-cmd "bash -c 'exec 3<>/dev/tcp/127.0.0.1/3143'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
     env:
       TEST_DATABASE_URL: postgres://servicepilot:servicepilot@localhost:5432/servicepilot_test
+      MAIL_TEST_IMAP_HOST: 127.0.0.1
+      MAIL_TEST_IMAP_PORT: 3143
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -57,7 +72,7 @@ jobs:
       - run: npm run test:integration
 
   e2e:
-    name: Playwright E2E (Docker Compose, Demomodus)
+    name: Playwright E2E (Docker Compose, Demomodus, Testpostfach)
     runs-on: ubuntu-latest
     needs: [quality]
     steps:
@@ -67,8 +82,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Umgebung aus .env.example (Demobetrieb, keine Geheimnisse)
-        run: cp .env.example .env
+      - name: Umgebung aus .env.example (Demobetrieb, keine Geheimnisse) mit lokalem Testpostfach
+        run: |
+          cp .env.example .env
+          sed -i 's/^MAIL_ENABLED=false$/MAIL_ENABLED=true/; s/^# COMPOSE_PROFILES=mail$/COMPOSE_PROFILES=mail/' .env
+          grep -qx 'MAIL_ENABLED=true' .env && grep -qx 'COMPOSE_PROFILES=mail' .env
       - name: Stack bauen und starten
         run: docker compose up -d --build --wait
       - run: npx playwright install --with-deps chromium

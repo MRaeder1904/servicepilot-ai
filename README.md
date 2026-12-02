@@ -9,7 +9,7 @@ geben die Entwürfe frei – es wird nichts automatisch versendet.
 
 Portfolio-Projekt im Kontext der Bachelorarbeit „Künstliche Intelligenz in der Kundenkommunikation
 der Immobilienwirtschaft“. Alle Personen, Adressen, Telefonnummern (Bereich 030 23125-xxx) und
-E-Mail-Domains (`.example`) sind fiktiv.
+E-Mail-Domains (`.example`, `.test`) sind fiktiv.
 
 ![Arbeitsbereich: Anfrage, KI-Antwortentwurf und belegte Aussagen mit wörtlichen Zitaten](docs/screenshots/arbeitsbereich.png)
 
@@ -33,6 +33,9 @@ E-Mail-Domains (`.example`) sind fiktiv.
   Umgebungsvariable, dazu ein Demomodus ohne Schlüssel – ohne stillen Rückfall bei Fehlern.
 - **Der Mensch entscheidet:** Mitarbeitende bearbeiten, vergleichen und geben Entwürfe frei; es
   gibt keinen automatischen Versand.
+- **Postfach-Anbindung (optional):** Ungelesene E-Mails aus einem IMAP-Postfach werden zu Anfragen;
+  die freigegebene Antwort landet als **Entwurf** im Postfach. Gesendet wird sie dort von Menschen,
+  nicht von ServicePilot.
 - **Ehrliche Evaluation:** 33 Evaluationsfälle mit DEV/TEST-Trennung – eingestellt wird nur auf DEV, TEST
   wird einmal gemessen; im README stehen nur [tatsächlich gemessene Werte](#gemessene-ergebnisse).
 
@@ -65,14 +68,15 @@ npm start
 5. [Demo-Zugänge](#demo-zugänge)
 6. [Betriebsmodi: DEMO und REAL](#betriebsmodi-demo-und-real)
 7. [Echten KI-Anbieter einrichten (Gemini oder OpenAI)](#echten-ki-anbieter-einrichten-gemini-oder-openai)
-8. [Indexierung der Dokumente](#indexierung-der-dokumente)
-9. [Entwicklung](#entwicklung)
-10. [Tests und Evaluation](#tests-und-evaluation)
-11. [Gemessene Ergebnisse](#gemessene-ergebnisse)
-12. [Bekannte Grenzen](#bekannte-grenzen)
-13. [Architekturentscheidungen](#architekturentscheidungen)
-14. [Zwei-Minuten-Vorführung](#zwei-minuten-vorführung)
-15. [Projektstruktur](#projektstruktur)
+8. [E-Mail-Postfach anbinden (optional)](#e-mail-postfach-anbinden-optional)
+9. [Indexierung der Dokumente](#indexierung-der-dokumente)
+10. [Entwicklung](#entwicklung)
+11. [Tests und Evaluation](#tests-und-evaluation)
+12. [Gemessene Ergebnisse](#gemessene-ergebnisse)
+13. [Bekannte Grenzen](#bekannte-grenzen)
+14. [Architekturentscheidungen](#architekturentscheidungen)
+15. [Zwei-Minuten-Vorführung](#zwei-minuten-vorführung)
+16. [Projektstruktur](#projektstruktur)
 
 ---
 
@@ -85,12 +89,13 @@ geprüft (globaler Rollen-Guard); die Frontend-Routenwächter dienen nur der Bed
 | Bereich | Was passiert |
 |---|---|
 | **Anfragen** | Anfrage erfassen (optional mit Gebäude/Wohnung) oder eine von 33 vorbereiteten Demo-Anfragen übernehmen, Analyse ausdrücklich starten |
+| **Postfach** (optional) | Ungelesene E-Mails per IMAP als Anfragen übernehmen (automatische Antworten, Listen-Mails und Dubletten werden übersprungen); freigegebene Antwort als Antwort-Entwurf im Postfach ablegen – ohne Versand, siehe [E-Mail-Postfach anbinden](#e-mail-postfach-anbinden-optional) |
 | **Analyse** | Kategorie (5 Klassen), Zusammenfassung, fehlende Angaben, Retrieval passender Abschnitte, Antwortentwurf, Antwortbarkeit (ausreichend/teilweise/unzureichend), Widersprüche, Hinweise auf eingebettete Anweisungen |
 | **Quellen** | Jede Aussage verweist auf einen Abschnitt; das Backend prüft ID, Kontextzugehörigkeit und wörtliches Zitat und ergänzt Titel, Version, Fundstelle (Seite bzw. Zeilen) und Download-Pfad |
 | **Prüfung & Freigabe** | Entwurf bearbeiten, speichern (Revisionsprüfung, 409 bei Konflikten), Original vs. bearbeitete Fassung vergleichen, freigeben (unveränderbare Kopie mit Zeitpunkt und Benutzer), Verlauf |
 | **Wissensbasis** | PDF (mit Textebene), TXT, Markdown bis 10 MB; Typ- und Inhaltsprüfung; Extraktion, Chunking, (REAL) Embeddings; Status & Fehler; Retry; neue Versionen; Archivieren |
 | **Auswertung** | Versionierter Datensatz (20 DEV / 13 TEST), automatische Kennzahlen, manuelle Bewertung (1–5), DEMO- und REAL-Läufe strikt getrennt |
-| **Einstellungen** | Modus, Modelle, Embedding-Raum inkl. Abdeckung, Retrieval-/Chunking-Parameter, Preise, Sicherheit |
+| **Einstellungen** | Modus, Modelle, Embedding-Raum inkl. Abdeckung, Retrieval-/Chunking-Parameter, Preise, Sicherheit, Postfach (inkl. letztem Abruf und Fehler) |
 
 Die REST-API ist per OpenAPI dokumentiert: **http://localhost:8080/api/docs**.
 
@@ -129,10 +134,12 @@ flowchart LR
     VAL[Validierung<br/>Schema · Zitate · Details · Injection]
     EVAL[Evaluation]
     PROV[Provider-Schnittstelle<br/>LLM + Embeddings<br/>AI_PROVIDER: gemini / openai]
+    MAIL[Postfach<br/>IMAP-Abruf · Entwürfe<br/>optional]
   end
   DB[(PostgreSQL 18<br/>+ pgvector)]
   VOL[(Upload-Volume)]
   OAI[(Google Gemini API<br/>oder OpenAI API)]
+  IMAP[(IMAP-Postfach)]
 
   SPA --> STATIC --> api
   INQ --> ENGINE --> RET --> DB
@@ -142,6 +149,8 @@ flowchart LR
   DOCS --> DB
   DOCS --> VOL
   DOCS --> PROV
+  MAIL --> INQ
+  MAIL --> IMAP
 ```
 
 **Analyseablauf (eine Analyse = ein persistierter Lauf):**
@@ -172,8 +181,9 @@ Details zu Datenmodell, Quellenprüfung und Sicherheit: [docs/ARCHITECTURE.md](d
 - Optional für den REAL-Modus: **API-Schlüssel** für Google Gemini (kostenloses Kontingent,
   Standard) oder OpenAI
 
-Freie Ports: `8080` (Weboberfläche) und `5432` (Datenbank, nur an `127.0.0.1` gebunden).
-Beide sind über `.env` (`WEB_PORT`, `POSTGRES_PORT`) änderbar.
+Freie Ports: `8080` (Weboberfläche) und `5432` (Datenbank, nur an `127.0.0.1` gebunden), mit
+lokalem Testpostfach zusätzlich `3143` (IMAP). Alle sind über `.env` (`WEB_PORT`, `POSTGRES_PORT`,
+`MAIL_TEST_IMAP_PORT`) änderbar.
 
 ---
 
@@ -360,6 +370,71 @@ Fehlerabbildung sind mit einem injizierten `fetch` getestet (das echte SDK baut 
 
 ---
 
+## E-Mail-Postfach anbinden (optional)
+
+ServicePilot kann ein IMAP-Postfach lesen: Ungelesene E-Mails werden zu Anfragen, und die
+freigegebene Antwort lässt sich als **Entwurf** im Postfach ablegen. Dort wird sie im E-Mail-Programm
+geprüft und gesendet. **ServicePilot versendet nichts** – es gibt weder einen SMTP-Zugang noch einen
+Sendebefehl. Standardmäßig ist die Anbindung aus (`MAIL_ENABLED=false`).
+
+**Ablauf**
+
+1. **Abruf** – *Postfach abrufen* in der Anfragenliste (oder automatisch, siehe
+   `MAIL_POLL_INTERVAL_SEC`) liest bis zu `MAIL_FETCH_LIMIT` ungelesene E-Mails, die ältesten zuerst.
+   Jede wird eine Anfrage mit Herkunft „E-Mail“ (Absender, Antwortadresse, Empfangszeit) und im
+   Postfach als **gelesen** markiert.
+2. **Übersprungen** (ebenfalls als gelesen markiert) werden: automatische Antworten und
+   Zustellberichte (`Auto-Submitted`, `X-Autoreply`, `multipart/report`, `MAILER-DAEMON`), Massen- und
+   Listen-E-Mails (`Precedence`, `List-Id`), E-Mails von der eigenen Absenderadresse, E-Mails ohne
+   Absender, nicht lesbare Nachrichten und bereits übernommene E-Mails (gleiche `Message-ID`).
+   E-Mails über 20 MB bleiben ungelesen liegen und werden gemeldet.
+3. **Inhalt** – übernommen wird nur Text: HTML wird in Text umgewandelt, Anhänge werden weder
+   gespeichert noch analysiert (der Arbeitsbereich weist darauf hin), Texte über 8 000 Zeichen werden
+   gekürzt.
+4. **Entwurf** – nach der Freigabe legt *Als Entwurf ins Postfach legen* (mit Bestätigung) **genau
+   die freigegebene Fassung** als Antwort im Entwurfsordner ab: `Re: <Betreff>`, `In-Reply-To` und
+   `References` (damit sie im Verlauf der Unterhaltung erscheint), an die Reply-To- bzw.
+   Absenderadresse, ohne Cc/Bcc. Je freigegebener Revision ist das einmal möglich; Zeitpunkt, Person
+   und Ordner zeigt der Arbeitsbereich, der Verlauf protokolliert die Ablage.
+
+**Ausprobieren mit dem lokalen Testpostfach** (GreenMail im Docker-Stack, nur IMAP, Inhalte nur im
+Arbeitsspeicher):
+
+1. In `.env` setzen: `COMPOSE_PROFILES=mail` und `MAIL_ENABLED=true` (die übrigen `MAIL_*`-Werte aus
+   `.env.example` passen bereits für das Testpostfach).
+2. `npm start`, dann `npm run mail:demo` – legt 4 fiktive E-Mails ins Testpostfach, darunter eine
+   Kontaktformular-Mail mit Reply-To und Anhang sowie eine Abwesenheitsnotiz.
+3. In der Anfragenliste *Postfach abrufen* ⇒ „3 E-Mails als Anfragen übernommen. Übersprungen:
+   1 automatische Antwort.“
+
+Den abgelegten Entwurf zeigt jedes E-Mail-Programm, das auf das Testpostfach zugreift (IMAP
+`127.0.0.1:3143`, unverschlüsselt, Benutzer `service@musterhaus.test`, Passwort `servicepilot-test`).
+
+**Eigenes Postfach**
+
+| Variable | Bedeutung |
+|---|---|
+| `MAIL_ENABLED` | `true` schaltet Abruf und Entwurfsablage frei |
+| `MAIL_IMAP_HOST`, `MAIL_IMAP_PORT` | IMAP-Server |
+| `MAIL_IMAP_SECURITY` | `tls` (Standard, Port 993), `starttls` (Port 143) oder `none` – unverschlüsselt ist nur für lokale Hosts (`mail`, `localhost`, `127.0.0.1`) zugelassen |
+| `MAIL_IMAP_USER`, `MAIL_IMAP_PASSWORD` | Anmeldung per Passwort bzw. App-Passwort; das Passwort bleibt im Backend |
+| `MAIL_INBOX_FOLDER` | Eingangsordner (Standard `INBOX`) |
+| `MAIL_DRAFTS_FOLDER` | Entwurfsordner; leer = automatisch (Ordner mit `\Drafts`-Kennzeichnung, sonst „Drafts“/„Entwürfe“, sonst wird „Drafts“ angelegt) |
+| `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | Absender der Entwürfe; E-Mails von dieser Adresse werden nicht übernommen |
+| `MAIL_POLL_INTERVAL_SEC` | `0` = nur manuell (Standard), sonst automatischer Abruf alle n Sekunden (mindestens 30; nur mit `WORKER_ENABLED=true`) |
+| `MAIL_FETCH_LIMIT` | höchstens so viele E-Mails je Abruf (1–200, Standard 20) |
+
+Fehlt bei `MAIL_ENABLED=true` eine Pflichtangabe, startet die API nicht und nennt die Variable.
+Fehler beim Abruf (Anmeldung, Ordner, TLS, Erreichbarkeit) erscheinen als verständliche Meldung und
+in den Einstellungen als „letzter Abruf fehlgeschlagen“; technische Details stehen nur im Log.
+
+**Anmeldung:** Umgesetzt ist nur die Anmeldung per Passwort. Microsoft 365 (Exchange Online) lässt
+IMAP nur noch mit OAuth2 zu, Gmail mit OAuth2 oder App-Passwort – OAuth2 ist **nicht** umgesetzt.
+Geprüft ist die Anbindung bisher nur gegen das lokale Testpostfach (siehe
+[Bekannte Grenzen](#bekannte-grenzen)).
+
+---
+
 ## Indexierung der Dokumente
 
 **Embedding-Raum** = Anbieter + Modell + Dimension + Vorverarbeitungsversion + Eingabeformat.
@@ -398,16 +473,18 @@ ausschließlich im aktuell konfigurierten Raum – Vektoren verschiedener Modell
 ## Entwicklung
 
 ```bash
-npm run dev          # DB (Docker) + API (Watch, :3000) + Angular-Dev-Server (:4200, Proxy auf /api)
+npm run dev          # DB + Testpostfach (Docker) + API (Watch, :3000) + Angular-Dev-Server (:4200, Proxy auf /api)
 npm run db:migrate   # Migrationen anwenden
 npm run db:seed      # Seed erneut ausführen (idempotent)
 npm run build        # Backend und Frontend bauen
 npm run typecheck    # TypeScript (api, web, e2e)
 npm run lint         # oxlint (type-aware) für die API
+npm run mail:demo    # fiktive Beispiel-E-Mails ins lokale Testpostfach legen (Docker-Stack)
 npm run screenshots  # README-Screenshots und Vorschaubild neu erzeugen (Playwright, laufender Stack; legt eine Anfrage an)
 ```
 
-Für die lokale Entwicklung liest die API die `.env` im Projektverzeichnis. Neue Migrationen:
+Für die lokale Entwicklung liest die API die `.env` im Projektverzeichnis (bei `npm run dev` für
+das Testpostfach `MAIL_IMAP_HOST=localhost` setzen). Neue Migrationen:
 Schema in `apps/api/src/database/schema.ts` ändern, dann `npm run db:generate -w @servicepilot/api`.
 
 ---
@@ -417,8 +494,8 @@ Schema in `apps/api/src/database/schema.ts` ändern, dann `npm run db:generate -
 | Befehl | Inhalt | Voraussetzung |
 |---|---|---|
 | `npm test` | Unit-Tests API (Vitest) und Web (Angular/Vitest) | – |
-| `npm run test:integration` | API gegen echte PostgreSQL-/pgvector-Testdatenbank (`servicepilot_test`, wird angelegt und migriert) | `npm run dev:db` |
-| `npm run test:e2e` | Playwright gegen den laufenden Stack (Standard: http://localhost:8080); legt Testanfragen an – danach ggf. `npm run reset` | `npm start`; einmalig `npx playwright install chromium` im Ordner `e2e` |
+| `npm run test:integration` | API gegen echte PostgreSQL-/pgvector-Testdatenbank (`servicepilot_test`, wird angelegt und migriert) und das lokale Testpostfach (eigenes Konto `inttest@musterhaus.test`) | `npm run dev:db` (startet DB und Testpostfach) |
+| `npm run test:e2e` | Playwright gegen den laufenden Stack (Standard: http://localhost:8080); legt Testanfragen an – danach ggf. `npm run reset`. Der Postfach-Test läuft nur mit `MAIL_ENABLED=true` und Testpostfach, sonst wird er übersprungen | `npm start` im Demomodus; einmalig `npx playwright install chromium` im Ordner `e2e` |
 | `npm run eval` | Evaluation im DEMO-Modus (Standard: TEST-Split) | DB mit Seed |
 | `npm run test:live` | Live-Smoke-Tests gegen Gemini bzw. OpenAI (Embeddings + strukturierte Ausgabe); je Anbieter nur mit dessen Schlüssel | `RUN_LIVE_TESTS=1` und `GEMINI_API_KEY` und/oder `OPENAI_API_KEY` |
 | `npm run eval:live -- --split DEV` | Evaluation mit dem echten Modell des in `AI_PROVIDER` gewählten Anbieters | dessen Schlüssel, indexierte Dokumente |
@@ -432,7 +509,10 @@ Embedding-Raum-Trennung und Dimensions-Constraint, Ablehnung erfundener/fremder 
 falscher Zitate, ungültige Modellantworten, Anbieterfehler ohne Demo-Rückfall, Prompt-Injection in
 Anfrage und Dokument, Rollenprüfung per direktem API-Aufruf, CSRF, Session-Widerruf,
 Revisionskonflikte, Freigabe-Schutz bei neuer Analyse, Persistenz über App-Neustart,
-Kostenschätzung nur mit konfigurierten Preisen.
+Kostenschätzung nur mit konfigurierten Preisen; Postfach gegen ein echtes IMAP-Testpostfach:
+einmalige Übernahme, übersprungene automatische Antworten und Dubletten, Reply-To, HTML mit Anhang,
+Entwurf mit exaktem Freigabetext und `\Draft`-Kennzeichnung, Ablehnung ohne Freigabe bzw. bei
+veralteter Revision, falsches Passwort und nicht erreichbarer Server.
 
 **Evaluation – was gemessen wird:**
 
@@ -544,6 +624,15 @@ Einordnung REAL:
 - **Umfang:** ein Mandant, keine Benutzerverwaltung in der Oberfläche (Benutzer per Seed bzw. DB),
   kein E-Mail-Versand (bewusst), Analysen laufen synchron im Request (bei REAL bis zu
   `AI_TIMEOUT_MS` × Versuche).
+- **Postfach:** Geprüft nur gegen das lokale Testpostfach (GreenMail), nicht gegen einen echten
+  Mailanbieter. Nur Anmeldung per Passwort, kein OAuth2 (damit kein Microsoft 365). Ein Postfach für
+  die ganze Instanz. Übernommene und übersprungene E-Mails werden als gelesen markiert – wer das
+  Postfach parallel im E-Mail-Programm liest, sieht sie nicht mehr als neu. Anhänge werden nicht
+  verarbeitet. HTML wird vollständig in Text umgewandelt, auch unsichtbar formatierter Text (für
+  die Prompt-Injection gelten dieselben Schutzmaßnahmen wie bei erfassten Anfragen). Wird eine
+  Freigabe zurückgenommen und neu erteilt, bleibt der ältere Entwurf im Postfach liegen und muss dort
+  gelöscht werden (der Arbeitsbereich weist darauf hin). Nach dem Abruf wird die Analyse weiterhin
+  ausdrücklich gestartet, nicht automatisch.
 - **Skalierung:** exakte Vektorsuche (sequenzieller Scan) – ausreichend für einige tausend
   Abschnitte; für größere Bestände wäre ein HNSW-Index je Embedding-Raum zu ergänzen.
 - `npm audit` meldet eine mittlere Schwachstelle in einem esbuild-Dev-Server, der nur über
@@ -589,6 +678,10 @@ Einordnung REAL:
    DEMO-/REAL-Reitern, „nicht verfügbar“ statt erfundener Kosten), **Einstellungen** (Modus,
    Embedding-Raum).
 
+Optional mit Testpostfach (siehe [E-Mail-Postfach anbinden](#e-mail-postfach-anbinden-optional)):
+`npm run mail:demo`, *Postfach abrufen*, die Kontaktformular-Anfrage analysieren und freigeben, dann
+*Als Entwurf ins Postfach legen* – die Antwort geht an die Reply-To-Adresse und wird nicht gesendet.
+
 Gesprächsstoff: Warum formale Zitatprüfung ≠ Korrektheit, warum kein Demo-Rückfall im REAL-Modus,
 warum TEST-Fälle zurückgehalten werden.
 
@@ -604,8 +697,9 @@ apps/api/                 NestJS-API
   src/retrieval/          Volltext- und Vektorsuche
   src/analysis/           Engine, Schema, Prompt (versioniert), Demo-Simulator, Validierung
   src/inquiries/          Anfragen, Analyseläufe, Entwürfe, Freigaben, Feedback
+  src/mail/               IMAP-Abruf, E-Mail-Auswertung, Antwort-Entwürfe im Postfach (kein Versand)
   src/evaluation/         Datensatz, Läufe, Kennzahlen
-  src/cli/                migrate, seed, index-real, eval
+  src/cli/                migrate, seed, index-real, eval, mail-demo
   drizzle/                versionierte SQL-Migrationen
   test/                   Integrations- und Live-Tests, Testadapter
 apps/web/                 Angular-App (core, shared, layout, features/*)

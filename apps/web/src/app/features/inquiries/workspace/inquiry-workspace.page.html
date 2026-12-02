@@ -24,7 +24,7 @@
           @if (dirty()) {
             <span class="chip warning" role="status"><mat-icon aria-hidden="true">edit_note</mat-icon> Ungespeicherte Änderungen</span>
           }
-          <span class="muted">Eingang {{ d.inquiry.createdAt | date: 'dd.MM.yyyy, HH:mm' }} · {{ d.inquiry.createdByName }}</span>
+          <span class="muted">Eingang {{ d.inquiry.createdAt | date: 'dd.MM.yyyy, HH:mm' }} · {{ d.inquiry.createdByName ?? 'aus dem Postfach übernommen' }}</span>
         </div>
       </div>
       <div class="actions">
@@ -138,6 +138,26 @@
   <!-- ===================== Panel: inquiry + detected information ===================== -->
   <ng-template #inquiryPanel>
     <h2 class="panel-title" id="col-inquiry"><mat-icon aria-hidden="true">mail</mat-icon> Anfrage</h2>
+    @if (d.email; as mail) {
+      <dl class="facts mail-facts" aria-label="Herkunft der E-Mail">
+        <div><dt>E-Mail von</dt><dd>{{ mail.fromName ? mail.fromName + ' ' : '' }}&lt;{{ mail.fromAddress }}&gt;</dd></div>
+        @if (mail.replyToAddress) {
+          <div><dt>Antwort an</dt><dd>{{ mail.replyToName ? mail.replyToName + ' ' : '' }}&lt;{{ mail.replyToAddress }}&gt;</dd></div>
+        }
+        <div><dt>Empfangen</dt><dd>{{ mail.receivedAt ? (mail.receivedAt | date: 'dd.MM.yyyy, HH:mm') : 'unbekannt' }}</dd></div>
+      </dl>
+      @if (mail.attachmentCount > 0 || mail.truncated) {
+        <div class="callout warning mail-note" role="note">
+          <mat-icon aria-hidden="true">attach_file</mat-icon>
+          <p>
+            @if (mail.attachmentCount > 0) {
+              {{ mail.attachmentCount === 1 ? '1 Anhang wurde' : mail.attachmentCount + ' Anhänge wurden' }} nicht übernommen und nicht analysiert – bitte im Postfach ansehen.
+            }
+            @if (mail.truncated) { Der Text war zu lang und wurde gekürzt; die vollständige E-Mail liegt im Postfach. }
+          </p>
+        </div>
+      }
+    }
     <dl class="facts">
       <div><dt>Name</dt><dd>{{ d.inquiry.customerName || 'nicht angegeben' }}</dd></div>
       <div><dt>Gebäude</dt><dd>{{ d.inquiry.building || 'nicht angegeben' }}</dd></div>
@@ -279,6 +299,35 @@
           </div>
           <button mat-button (click)="reopen()">Erneut bearbeiten</button>
         </div>
+
+        @if (d.email; as mail) {
+          @if (mail.draftSavedRevision === draft.approvedRevision) {
+            <div class="callout info mail-draft" role="status">
+              <mat-icon aria-hidden="true">drafts</mat-icon>
+              <p>
+                <strong>Als Entwurf im Postfach</strong>
+                Am {{ mail.draftSavedAt | date: 'dd.MM.yyyy, HH:mm' }} Uhr von {{ mail.draftSavedByName }} im Ordner „{{ mail.draftFolder }}“ abgelegt.
+                Bitte im E-Mail-Programm prüfen und von dort senden.
+              </p>
+            </div>
+          } @else if (mailEnabled()) {
+            <div class="callout info mail-draft" role="note">
+              <mat-icon aria-hidden="true">forward_to_inbox</mat-icon>
+              <div class="grow">
+                <strong>Antwort an {{ mail.replyToAddress ?? mail.fromAddress }}</strong>
+                <p>Legt die freigegebene Fassung als Antwort-Entwurf ins Postfach. Es wird nichts versendet.</p>
+                @if (mail.draftSavedRevision !== null) {
+                  <p class="small">Revision {{ mail.draftSavedRevision }} liegt bereits als Entwurf im Postfach – bitte diesen älteren Entwurf dort löschen.</p>
+                }
+              </div>
+              <button mat-flat-button (click)="saveMailDraft()" [disabled]="savingMailDraft()">
+                <mat-icon>drafts</mat-icon> {{ savingMailDraft() ? 'Wird abgelegt …' : 'Als Entwurf ins Postfach legen' }}
+              </button>
+            </div>
+          } @else {
+            <p class="muted small">Die Postfach-Anbindung ist nicht aktiv – bitte die Antwort manuell in das E-Mail-Programm übernehmen.</p>
+          }
+        }
       }
 
       @if (view() === 'compare') {

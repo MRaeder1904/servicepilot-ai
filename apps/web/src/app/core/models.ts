@@ -5,6 +5,7 @@ export type AiMode = 'DEMO' | 'REAL';
 export type Category = 'DAMAGE_REPORT' | 'APPOINTMENT' | 'DOCUMENT_REQUEST' | 'GENERAL_SERVICE' | 'OTHER';
 export type Answerability = 'SUFFICIENT' | 'PARTIAL' | 'INSUFFICIENT';
 export type InquiryStatus = 'NEW' | 'IN_REVIEW' | 'APPROVED';
+export type InquirySource = 'MANUAL' | 'EMAIL';
 export type RunStatus = 'RUNNING' | 'SUCCEEDED' | 'FAILED';
 export type DraftStatus = 'DRAFT' | 'APPROVED';
 export type VersionStatus = 'PENDING' | 'PROCESSING' | 'READY' | 'FAILED';
@@ -26,6 +27,8 @@ export interface SystemInfo {
   uploadMaxBytes: number;
   /** Name of the external AI provider in REAL mode (e.g. "Google Gemini"); null in DEMO mode. */
   aiProvider: string | null;
+  /** Mailbox connected: shows "Postfach abrufen" and the button for the mailbox draft. */
+  mailEnabled: boolean;
 }
 
 export interface Page<T> {
@@ -50,9 +53,11 @@ export interface InquiryListItem {
   building: string | null;
   unit: string | null;
   status: InquiryStatus;
+  source: InquirySource;
   createdAt: string;
   updatedAt: string;
-  createdByName: string;
+  /** null for inquiries taken over from the mailbox. */
+  createdByName: string | null;
   latestCategory: Category | null;
   latestAnswerability: Answerability | null;
   latestAnalysisStatus: RunStatus | null;
@@ -69,9 +74,47 @@ export interface Inquiry {
   unit: string | null;
   sampleKey: string | null;
   status: InquiryStatus;
+  source: InquirySource;
   createdAt: string;
   updatedAt: string;
-  createdByName: string;
+  createdByName: string | null;
+}
+
+/** E-mail origin of an inquiry and the reply draft in the mailbox. */
+export interface InquiryEmail {
+  fromAddress: string;
+  fromName: string | null;
+  replyToAddress: string | null;
+  replyToName: string | null;
+  originalSubject: string;
+  receivedAt: string | null;
+  mailbox: string;
+  attachmentCount: number;
+  truncated: boolean;
+  draftSavedAt: string | null;
+  draftSavedRevision: number | null;
+  draftSavedByName: string | null;
+  draftFolder: string | null;
+}
+
+export type MailSkipReason = 'AUTO_REPLY' | 'BULK' | 'OWN_ADDRESS' | 'NO_SENDER' | 'DUPLICATE' | 'UNREADABLE';
+
+export interface MailStatus {
+  enabled: boolean;
+  pollIntervalSec: number;
+  fetchLimit: number;
+  running: boolean;
+  lastFetch: MailFetchSummary | null;
+  lastError: { at: string; code: string; message: string } | null;
+}
+
+export interface MailFetchSummary {
+  fetchedAt: string;
+  imported: number;
+  inquiries: { id: string; referenceNumber: number; subject: string }[];
+  skipped: Partial<Record<MailSkipReason, number>>;
+  tooLarge: number;
+  moreAvailable: boolean;
 }
 
 export interface Draft {
@@ -201,6 +244,7 @@ export interface Approval {
 
 export interface InquiryDetail {
   inquiry: Inquiry;
+  email: InquiryEmail | null;
   draft: Draft | null;
   latestAnalysis: Analysis | null;
   analyses: AnalysisListItem[];
@@ -442,6 +486,22 @@ export interface SystemConfig {
     embeddingPerMTok: number | null;
     source: string | null;
   };
+  mail:
+    | {
+        enabled: true;
+        host: string | null;
+        port: number;
+        security: 'tls' | 'starttls' | 'none';
+        user: string | null;
+        passwordConfigured: boolean;
+        inboxFolder: string;
+        draftsFolder: string | null;
+        fromAddress: string | null;
+        fromName: string;
+        pollIntervalSec: number;
+        fetchLimit: number;
+      }
+    | { enabled: false };
   security: { demoAccountsEnabled: boolean; sessionTtlHours: number; cookieSecure: boolean };
   counts: Record<string, number>;
 }

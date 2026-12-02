@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -11,10 +11,12 @@ import { MatPaginatorIntl, MatPaginatorModule, PageEvent } from '@angular/materi
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTableModule } from '@angular/material/table';
 import { Router, RouterLink } from '@angular/router';
-import { catchError, combineLatest, debounceTime, distinctUntilChanged, map, of, startWith, switchMap } from 'rxjs';
+import { catchError, combineLatest, debounceTime, distinctUntilChanged, finalize, map, of, startWith, switchMap } from 'rxjs';
 import { ApiService } from '../../core/api.service';
+import { AuthService } from '../../core/auth.service';
 import { toApiError } from '../../core/http';
-import { formatReference } from '../../core/labels';
+import { formatReference, mailFetchMessage } from '../../core/labels';
+import { NotifyService } from '../../core/notify.service';
 import { InquiryListItem, InquiryStatus, Page } from '../../core/models';
 import { germanPaginatorIntl } from '../../shared/paginator-intl';
 import { AnswerabilityChip, CategoryChip, EmptyStateComponent, InquiryStatusChip } from '../../shared/ui';
@@ -49,6 +51,11 @@ type ListState = { loading: true } | { loading: false; page: Page<InquiryListIte
           <p class="subtitle">Anfragen erfassen, analysieren lassen und Antwortentwürfe prüfen.</p>
         </div>
         <div class="actions">
+          @if (mailEnabled()) {
+            <button mat-stroked-button type="button" (click)="fetchMail()" [disabled]="fetching()">
+              <mat-icon>move_to_inbox</mat-icon> {{ fetching() ? 'Postfach wird abgerufen …' : 'Postfach abrufen' }}
+            </button>
+          }
           <a mat-flat-button routerLink="/anfragen/neu"><mat-icon>add</mat-icon> Neue Anfrage</a>
         </div>
       </header>
@@ -95,7 +102,13 @@ type ListState = { loading: true } | { loading: false; page: Page<InquiryListIte
                   <th mat-header-cell *matHeaderCellDef>Betreff</th>
                   <td mat-cell *matCellDef="let row">
                     <a class="subject" [routerLink]="['/anfragen', row.id]">{{ row.subject }}</a>
-                    <div class="muted small">{{ row.building || '–' }}{{ row.unit ? ', ' + row.unit : '' }}</div>
+                    <div class="muted small">
+                      @if (row.source === 'EMAIL') {
+                        <span class="source-mail"><mat-icon aria-hidden="true">mail</mat-icon> E-Mail{{ row.customerName ? ' von ' + row.customerName : '' }}</span>
+                      } @else {
+                        {{ row.building || '–' }}{{ row.unit ? ', ' + row.unit : '' }}
+                      }
+                    </div>
                   </td>
                 </ng-container>
                 <ng-container matColumnDef="category">
@@ -122,7 +135,7 @@ type ListState = { loading: true } | { loading: false; page: Page<InquiryListIte
                   <th mat-header-cell *matHeaderCellDef>Eingang</th>
                   <td mat-cell *matCellDef="let row">
                     {{ row.createdAt | date: 'dd.MM.yyyy, HH:mm' }}
-                    <div class="muted small">{{ row.createdByName }}</div>
+                    <div class="muted small">{{ row.createdByName ?? 'aus dem Postfach' }}</div>
                   </td>
                 </ng-container>
                 <tr mat-header-row *matHeaderRowDef="columns"></tr>
@@ -149,11 +162,20 @@ type ListState = { loading: true } | { loading: false; page: Page<InquiryListIte
     .subject { font-weight: 600; color: var(--sp-navy-900); text-decoration: none; }
     .subject:hover { text-decoration: underline; }
     .small { font-size: 0.8rem; }
+    .source-mail { display: inline-flex; align-items: center; gap: 4px; }
+    .source-mail .mat-icon { font-size: 16px; width: 16px; height: 16px; }
   `,
 })
 export class InquiryListPage {
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
+  private readonly notify = inject(NotifyService);
+  private readonly auth = inject(AuthService);
+
+  protected readonly mailEnabled = computed(() => this.auth.systemInfo()?.mailEnabled ?? false);
+  protected readonly fetching = signal(false);
+  /** Incremented to reload the list (e.g. after fetching the mailbox). */
+  private readonly reload = signal(0);
 
   protected readonly columns = ['ref', 'subject', 'category', 'answerability', 'status', 'created'];
   protected readonly search = new FormControl('', { nonNullable: true });
@@ -169,7 +191,13 @@ export class InquiryListPage {
   protected readonly isFiltered = () => !!this.searchTerm() || !!this.status();
 
   protected readonly state = toSignal(
-    combineLatest([toObservable(this.searchTerm), toObservable(this.status), toObservable(this.page), toObservable(this.pageSize)]).pipe(
+    combineLatest([
+      toObservable(this.searchTerm),
+      toObservable(this.status),
+      toObservable(this.page),
+      toObservable(this.pageSize),
+      toObservable(this.reload),
+    ]).pipe(
       switchMap(([search, status, page, pageSize]) =>
         this.api.listInquiries({ page, pageSize, status: status || null, search: search || null }).pipe(
           map((p): ListState => ({ loading: false, page: p })),
@@ -180,6 +208,21 @@ export class InquiryListPage {
     ),
     { initialValue: { loading: true } as ListState },
   );
+
+  /** Takes over unread e-mails as inquiries (nothing is sent). */
+  protected fetchMail(): void {
+    this.fetching.set(true);
+    this.api
+      .fetchMail()
+      .pipe(finalize(() => this.fetching.set(false)))
+      .subscribe({
+        next: (summary) => {
+          this.notify.success(mailFetchMessage(summary));
+          if (summary.imported > 0) this.reload.update((n) => n + 1);
+        },
+        error: (err) => this.notify.error(err),
+      });
+  }
 
   protected setStatus(value: InquiryStatus | ''): void {
     this.status.set(value);

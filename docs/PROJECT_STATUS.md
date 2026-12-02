@@ -14,6 +14,7 @@ markiert. Stand: 02.12.2026.
 | KI | umschaltbar per `AI_PROVIDER`: **`gemini`** (Standard, Free Tier; `@google/genai` 3.6.1, `generateContent` mit `responseJsonSchema`; `gemini-3.5-flash-lite`, `gemini-embedding-2` @ 1536) oder **`openai`** (`openai` 7.66.0, Responses API, Structured Outputs strict, `store: false`; `gpt-6-luna`, `text-embedding-3-small` @ 1536). Kein Rückfall zwischen Anbietern oder auf die Simulation |
 | Preise | je Anbieter getrennt (`GEMINI_PRICE_*`, `OPENAI_PRICE_*`); nur der aktive Anbieter zählt |
 | Tests | Vitest 5 (API + Angular), Playwright 1.65 |
+| Postfach | optional per `MAIL_ENABLED`: imapflow 2.12 (IMAP), mailparser 3.15 (Parsen), nodemailer 10.6 nur `MailComposer` (Entwurf zusammensetzen, **kein Versand**); lokales Testpostfach GreenMail 2.1.15 (Compose-Profil `mail`) |
 
 ## Verlauf
 
@@ -68,6 +69,25 @@ markiert. Stand: 02.12.2026.
     genutzt.
   - README: „Auf einen Blick“ und Schnellstart; Vorschaubild `docs/social-preview.png`
     (1280 × 640, `npm run screenshots`).
+- 02.12.2026: Commit `b323c0d` gepusht, CI-Lauf 46886898490 auf GitHub: alle drei Jobs grün.
+- 02.12.2026: **Postfach-Anbindung (IMAP)** – erster Schritt Richtung produktiver Nutzung.
+  - Ungelesene E-Mails werden per *Postfach abrufen* (optional im Intervall) zu Anfragen
+    (Herkunft `EMAIL`, Migration `0003_mail_import`: Tabelle `inquiry_emails`, Spalte
+    `inquiries.source`, `created_by` nullable). Automatische Antworten, Listen-Mails, eigene Adresse
+    und Dubletten (eindeutiger `message_key`) werden übersprungen, alles Verarbeitete als gelesen
+    markiert; E-Mails über 20 MB bleiben ungelesen.
+  - Nach der Freigabe legt *Als Entwurf ins Postfach legen* genau den Freigabetext als Antwort
+    (`Re:`, `In-Reply-To`/`References`, an Reply-To bzw. Absender) mit `\Draft` im Entwurfsordner ab
+    – einmal je Revision, mit Revisionsprüfung. Kein Versandweg im Code.
+  - Fehler (Anmeldung, Ordner, TLS, Erreichbarkeit) ⇒ 502 mit deutscher Meldung, Details nur im
+    Log; `MAIL_IMAP_SECURITY=none` nur für lokale Hosts. Einstellungsseite zeigt Konfiguration
+    (ohne Passwort), letzten Abruf und letzten Fehler.
+  - Lokales Testpostfach GreenMail (Compose-Profil `mail`, nur IMAP, im Arbeitsspeicher),
+    `npm run mail:demo` mit 4 fiktiven E-Mails; Integrationstests mit eigenem Konto.
+  - CI: GreenMail als Service im Integrationsjob; E2E-Job setzt `MAIL_ENABLED=true` und
+    `COMPOSE_PROFILES=mail`. **Auf GitHub noch nicht ausgeführt** (nicht gepusht).
+  - Dabei behoben: Die Mail-Angaben im Arbeitsbereich brachen in der schmalen Spalte mitten in der
+    Adresse um (jetzt eine Spalte).
 
 ## Stand
 
@@ -80,23 +100,27 @@ markiert. Stand: 02.12.2026.
 - [x] Anfragen, Analyseläufe, Entwürfe (Revisionen, Konflikte), Freigaben, Feedback, Audit
 - [x] Evaluation (DEV/TEST, Kennzahlen, manuelle Bewertung, CLI, UI), Kosten mit Cache-Tarifen je Anbieter
 - [x] Angular-Frontend: Login, Anfragen, Arbeitsbereich (3 Spalten/Tabs), Wissensbasis, Auswertung, Einstellungen
-- [x] CI (`.github/workflows/ci.yml`) – auf GitHub ausgeführt, alle drei Jobs grün (siehe Verlauf)
+- [x] CI (`.github/workflows/ci.yml`) – auf GitHub ausgeführt, alle drei Jobs grün (siehe Verlauf);
+  die Erweiterung um das Testpostfach ist noch nicht auf GitHub gelaufen
+- [x] Postfach-Anbindung: IMAP-Abruf als Anfragen, freigegebene Antwort als Entwurf im Postfach (kein Versand)
 - [x] README, Architektur, Prompt-Changelog
 
 ## Tatsächlich ausgeführte Prüfungen
 
-Nach dem Einbau von Gemini (02.12.2026) ausgeführt; Typprüfung, Lint, Unit- und Integrationstests
-und Build zuletzt auf dem Stand nach Detailprüfung und Schwelle (02.12.2026, 12:15 Uhr):
+Nach dem Einbau von Gemini (02.12.2026) ausgeführt; Typprüfung, Lint, Unit- und Integrationstests,
+Build und E2E zuletzt auf dem Stand mit Postfach-Anbindung (02.12.2026, 15:10 Uhr):
 
 | Prüfung | Ergebnis |
 |---|---|
 | `npm run typecheck` (api inkl. Tests, web, e2e) | bestanden |
 | `npm run lint` (oxlint, type-aware) | ohne Befunde |
-| `npm test` | API 84/84 (10 Dateien, darunter 18 Gemini-Adaptertests mit echtem SDK und injiziertem `fetch`, 3 Tests zur Indexierung beim Start, je 1 neuer Test zu Anrede/Kundenname, Anrede aus Quellen und Schwelle je Anbieter), Web 8/8 |
-| `npm run test:integration` (echtes PostgreSQL 18 + pgvector 0.8.7) | 35/35 bestanden |
+| `npm test` | API 95/95 (11 Dateien, darunter 18 Gemini-Adaptertests mit echtem SDK und injiziertem `fetch` und 11 Tests zum E-Mail-Parsen/Überspringen/Entwurf), Web 8/8 |
+| `npm run test:integration` (echtes PostgreSQL 18 + pgvector 0.8.7, GreenMail 2.1.15) | 41/41 bestanden (7 Dateien, davon 6 Postfach-Tests) |
 | `npm run build` | API und Web gebaut |
 | `npm start` (`docker compose up -d --build --wait` auf bestehenden Volumes) | alle Container healthy, Demomodus |
-| `npm run test:e2e` (Playwright gegen Docker-Stack) | 9/9 bestanden (lokal zuletzt vor Detailprüfung/Schwelle; danach läuft der lokale Stack im KI-Modus, die E2E-Tests erwarten DEMO – sie laufen in der CI) |
+| `npm run test:e2e` (Playwright) | 10/10 bestanden gegen einen **getrennten** Wegwerf-Stack (`docker compose -p servicepilot-e2e`, Ports 18080/15432/13143, Umgebung aus `.env.example` mit `MAIL_ENABLED=true`, Demomodus, keine Schlüssel); der Postfach-Test zusätzlich einzeln wiederholt (bestanden). Der lokale Haupt-Stack läuft im KI-Modus und blieb unberührt |
+| Browser (getrennter Stack, 800 px) | `mail:demo` ⇒ *Postfach abrufen*: „3 E-Mails als Anfragen übernommen. Übersprungen: 1 automatische Antwort.“; Kontaktformular-Mail mit Reply-To und Anhang-Hinweis; Analyse ⇒ Freigabe ⇒ Entwurf im Ordner „Drafts“ an die Reply-To-Adresse; Einstellungen mit Postfach-Abschnitt |
+| Geheimnis-Scan (Schlüsselwerte aus `.env`, Postfach-Passwort falls gesetzt, typische Muster) | 221 Dateien, 0 Funde |
 | REAL-Verdrahtung ohne Netzwerk (Dummy-Schlüssel, Worker aus, Testdatenbank) | `gemini`: Sprachmodell `gemini-3.8-flash`, Embeddings `gemini-embedding-2`/1536, `/api/system/info` meldet „Google Gemini“; `openai`: `gpt-6-luna`, `text-embedding-3-small`/1536, „OpenAI“ |
 | `scripts/start.mjs` mit `AI_MODE=real` ohne `GEMINI_API_KEY` bzw. mit `AI_PROVIDER=claude` | Abbruch vor Docker mit Hinweis auf https://aistudio.google.com/apikey bzw. „unbekannt“ |
 | Browser (Einstellungen im Demomodus) | Seite vollständig, Preisquelle „Gemini API Free Tier“, keine neuen Konsolenfehler |
@@ -136,5 +160,9 @@ Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (s
 - Gemini: `generateContent` ist laut Google „legacy“ (vollständig unterstützt); Umstellung auf die
   Interactions API (mit `store: false`) prüfen, falls `generateContent` abgekündigt wird.
 - Free Tier: Inhalte dürfen von Google zur Produktverbesserung genutzt werden – nur fiktive Daten.
+- Postfach: nur gegen GreenMail geprüft, nicht gegen einen echten Anbieter; OAuth2 (Microsoft 365,
+  Gmail ohne App-Passwort) nicht umgesetzt; CI-Erweiterung um das Testpostfach noch nicht auf GitHub
+  gelaufen. Mögliche nächste Schritte: Anhänge anzeigen, Analyse direkt nach dem Abruf anstoßen
+  (optional), mehrere Postfächer.
 - Repo öffentlich schalten (derzeit privat), danach Themen/Topics und ggf. eine Lizenz festlegen.
 - Optional: OCR für Scan-PDFs, Benutzerverwaltung in der UI, asynchrone Analysen mit Fortschritt.

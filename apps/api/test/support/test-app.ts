@@ -52,7 +52,7 @@ export async function createTestApp(options: TestAppOptions = {}): Promise<TestA
 export async function resetDatabase(db: Database): Promise<void> {
   await db.execute(sql`
     TRUNCATE users, sessions, documents, document_versions, chunks, embedding_spaces, chunk_embeddings,
-             inquiries, analysis_runs, analysis_sources, reply_drafts, draft_revisions, approvals,
+             inquiries, inquiry_emails, analysis_runs, analysis_sources, reply_drafts, draft_revisions, approvals,
              feedback, eval_cases, eval_runs, eval_results, audit_events
     RESTART IDENTITY CASCADE
   `);

@@ -19,6 +19,25 @@ services:
       timeout: 5s
       retries: 20
 
+  # Lokales Testpostfach (GreenMail, nur IMAP, Inhalte nur im Arbeitsspeicher – nach einem Neustart
+  # leer). Startet nur mit dem Profil "mail" (COMPOSE_PROFILES=mail in .env) oder mit `npm run dev:db`.
+  # Konten: service@musterhaus.test (App) und inttest@musterhaus.test (Integrationstests).
+  mail:
+    image: greenmail/standalone:2.1.15
+    profiles: [mail]
+    restart: unless-stopped
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users.login=email
+        -Dgreenmail.users=service:servicepilot-test@musterhaus.test,inttest:inttest-2026@musterhaus.test
+    ports:
+      - '127.0.0.1:${MAIL_TEST_IMAP_PORT:-3143}:3143'
+    healthcheck:
+      test: ['CMD', 'bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/3143']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   api:
     build:
       context: .
