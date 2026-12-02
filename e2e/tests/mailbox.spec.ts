@@ -4,8 +4,9 @@ import { login, SUPPORT, unique } from './helpers';
 
 /**
  * Mailbox round trip against the local GreenMail test mailbox (docker compose profile "mail"):
- * unread e-mail -> inquiry -> analysis -> approval -> reply DRAFT in the mailbox. Nothing is sent
- * (the test mailbox has no SMTP at all). Skipped when the stack runs with MAIL_ENABLED=false.
+ * unread e-mail -> inquiry -> analysis -> approval -> reply DRAFT in the mailbox -> answer of the
+ * customer joins the same inquiry. Nothing is sent (the test mailbox has no SMTP at all).
+ * Skipped when the stack runs with MAIL_ENABLED=false.
  * Uses the same fictional account the API reads (see .env.example).
  */
 const imapOptions = () => ({
@@ -44,7 +45,7 @@ function decodeQuotedPrintable(body: string): string {
   return Buffer.from(bytes).toString('utf8');
 }
 
-test('10 · E-Mail aus dem Postfach übernehmen und Antwort als Entwurf ablegen', async ({ page, request }) => {
+test('10 · E-Mail aus dem Postfach übernehmen, Antwort als Entwurf ablegen, Rückfrage zuordnen', async ({ page, request }) => {
   const info = await (await request.get('/api/system/info')).json();
   test.skip(!info.mailEnabled, 'Postfach-Anbindung nicht aktiviert (MAIL_ENABLED=false, docker compose profile "mail")');
 
@@ -80,6 +81,8 @@ test('10 · E-Mail aus dem Postfach übernehmen und Antwort als Entwurf ablegen'
   await expect(page.getByText('aus dem Postfach übernommen')).toBeVisible();
   const facts = page.getByLabel('Herkunft der E-Mail');
   await expect(facts).toContainText('Erika Beispiel <erika.beispiel@kunden.test>');
+  const reference = (await page.locator('h1 .ref').textContent())!.trim();
+  expect(reference).toMatch(/^ANF-\d+$/);
 
   // Analyse, edit, save, approve.
   await page.getByRole('button', { name: /Analyse starten/ }).first().click();
@@ -101,6 +104,7 @@ test('10 · E-Mail aus dem Postfach übernehmen und Antwort als Entwurf ablegen'
   await expect(page.getByRole('button', { name: 'Als Entwurf ins Postfach legen' })).toHaveCount(0);
 
   // The draft really is in the mailbox: reply headers, \Draft flag, approved text incl. marker.
+  let draftMessageId = '';
   await withImap(async (c) => {
     const folders = await c.list();
     const drafts = folders.find((f) => f.specialUse === '\\Drafts') ?? folders.find((f) => /^(drafts|entwürfe)$/i.test(f.name));
@@ -114,11 +118,14 @@ test('10 · E-Mail aus dem Postfach übernehmen und Antwort als Entwurf ablegen'
       const source = msg.source!.toString('utf8');
       const [head, ...bodyParts] = source.split(/\r?\n\r?\n/);
       expect(head).toMatch(/^To: Erika Beispiel <erika\.beispiel@kunden\.test>$/m);
-      expect(head).toMatch(new RegExp(`^Subject: Re: ${subject}$`, 'm'));
+      // The reference in the subject lets answers of the customer find their way back to the inquiry.
+      expect(head).toMatch(new RegExp(`^Subject: Re: ${subject} \\[${reference}\\]$`, 'm'));
       expect(head).toMatch(/^From: .*<service@musterhaus\.test>$/m);
       expect(head).not.toMatch(/^(Cc|Bcc):/im);
       expect([...msg.flags!]).toContain('\\Draft');
       expect(decodeQuotedPrintable(bodyParts.join('\n\n'))).toContain(marker);
+      draftMessageId = head!.match(/^Message-ID: (<[^>\r\n]+>)$/im)?.[1] ?? '';
+      expect(draftMessageId).not.toBe('');
       // Keep the shared test mailbox tidy.
       await c.messageDelete(String(uids[0]), { uid: true });
     } finally {
@@ -132,6 +139,57 @@ test('10 · E-Mail aus dem Postfach übernehmen und Antwort als Entwurf ablegen'
       if (!orig) throw new Error('Original-E-Mail nicht abrufbar');
       expect([...orig.flags!]).toContain('\\Seen');
       await c.messageDelete(String(original[0]), { uid: true });
+    } finally {
+      inbox.release();
+    }
+  });
+
+  // The customer answers the (sent) reply: the answer joins the conversation of the same inquiry.
+  const followUpId = `<${Date.now().toString(36)}.e2e-2@kunden.test>`;
+  const followUpMarker = unique('Nachtrag-Marker');
+  const followUp = [
+    'From: Erika Beispiel <erika.beispiel@kunden.test>',
+    'To: Musterhaus Service <service@musterhaus.test>',
+    `Subject: AW: Re: ${subject} [${reference}]`,
+    `Message-ID: ${followUpId}`,
+    `In-Reply-To: ${draftMessageId}`,
+    `References: ${messageId} ${draftMessageId}`,
+    `Date: ${new Date().toUTCString()}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=utf-8',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    `Danke! Und wohin gehören Eierkartons? ${followUpMarker}`,
+    '',
+  ].join('\r\n');
+  await withImap((c) => c.append('INBOX', Buffer.from(followUp, 'utf8'), []));
+
+  await page.getByRole('link', { name: 'Alle Anfragen' }).click();
+  await page.getByRole('button', { name: 'Postfach abrufen' }).click();
+  await expect(page.getByText(`1 Antwort der Anfrage ${reference} zugeordnet.`)).toBeVisible();
+  await expect(page.getByRole('row').filter({ hasText: subject })).toHaveCount(1); // no second inquiry
+  const answered = page.getByRole('row').filter({ hasText: subject });
+  await expect(answered.getByText('Neue Nachricht')).toBeVisible();
+  await expect(answered.getByText('In Prüfung')).toBeVisible();
+  await answered.getByRole('link', { name: subject }).click();
+
+  // Workspace: notice, conversation, approval reset – until the inquiry is analysed again.
+  const notice = page.getByRole('status').filter({ hasText: 'Neue Nachricht des Kunden' });
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText('Die zuvor freigegebene Antwort ist wieder in Bearbeitung');
+  const thread = page.getByLabel('Weitere E-Mails zu dieser Anfrage');
+  await expect(thread).toContainText(followUpMarker);
+  await expect(thread).toContainText('Antwortentwurf · Revision 2');
+  await page.getByRole('button', { name: 'Erneut analysieren' }).click();
+  await expect(page.getByText('Neue Analyse verfügbar')).toBeVisible();
+  await expect(notice).toHaveCount(0);
+
+  await withImap(async (c) => {
+    const inbox = await c.getMailboxLock('INBOX');
+    try {
+      const uids = (await c.search({ header: { 'message-id': followUpId } }, { uid: true })) || [];
+      expect(uids).toHaveLength(1);
+      await c.messageDelete(String(uids[0]), { uid: true });
     } finally {
       inbox.release();
     }

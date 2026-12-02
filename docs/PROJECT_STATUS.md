@@ -93,6 +93,27 @@ markiert. Stand: 02.12.2026.
     mit und wurde nicht übersprungen).
   - Lokale `.env` des Benutzers auf das Testpostfach eingestellt (`COMPOSE_PROFILES=mail`,
     `MAIL_ENABLED=true`); Testpostfach vom Benutzer in Thunderbird eingebunden und angesehen.
+- 02.12.2026: **E-Mail-Verläufe**:
+  - Neue Tabelle `mail_messages` (eingegangene E-Mails `IN`, abgelegte Entwürfe `OUT`) statt
+    `inquiry_emails`; `inquiries.last_follow_up_at`. Migration `0004_mail_threads` überträgt
+    bestehende Daten, `0005_drop_inquiry_emails` entfernt die alte Tabelle.
+  - Abruf ordnet Antworten des Kunden der bestehenden Anfrage zu: über `In-Reply-To`/`References`
+    (auch auf abgelegte Entwürfe) oder die Vorgangsnummer `[ANF-n]` im Betreff, nur wenn Absender
+    bzw. Reply-To schon an der Unterhaltung beteiligt war. Freigegebene Antwort ⇒ wieder „In
+    Prüfung“, Audit `inquiry.follow_up_received`.
+  - Entwurf antwortet auf die neueste E-Mail des Kunden, Betreff mit `[ANF-n]`, `References`-Kette
+    höchstens 20 Einträge.
+  - Analyse liest alle E-Mails des Kunden (Nachträge mit Datumszeile, höchstens 20 000 Zeichen),
+    nicht die eigenen Entwürfe. Prompt und Version unverändert (Anmerkung im Prompt-Changelog).
+  - Oberfläche: „Neue Nachricht“ in der Liste (Anfrage rückt nach oben, „Letzte Nachricht“),
+    Hinweis im Arbeitsbereich bis zur nächsten Analyse, E-Mail-Verlauf unter der Anfrage
+    (Entwürfe aufklappbar), Entwurfs-Hinweise auf Basis des Verlaufs.
+  - `npm run mail:demo -- --antwort`: fiktive Antwort des Kunden auf den neuesten Entwurf im
+    lokalen Testpostfach.
+  - Dabei behoben: „Neue Nachricht“ und Statuswechsel fehlten nach dem Abruf in der Liste (sie wurde
+    nur bei neuen Anfragen neu geladen) – vom erweiterten E2E-Test gefunden. Zeitpunkt der
+    Folge-E-Mail kommt aus der Datenbank (Vergleich mit Analysezeitpunkten auch bei abweichender
+    Uhr des API-Rechners). Gesprächstext hält das Zeichenlimit jetzt auch mit Auslassungshinweis ein.
 
 ## Stand
 
@@ -108,24 +129,28 @@ markiert. Stand: 02.12.2026.
 - [x] CI (`.github/workflows/ci.yml`) – auf GitHub ausgeführt, alle drei Jobs grün, inkl. Testpostfach
   (siehe Verlauf)
 - [x] Postfach-Anbindung: IMAP-Abruf als Anfragen, freigegebene Antwort als Entwurf im Postfach (kein Versand)
+- [x] E-Mail-Verläufe: Antworten des Kunden der Anfrage zuordnen, Hinweis „Neue Nachricht“, Analyse über den Verlauf
+  (lokal geprüft, CI für diesen Stand noch nicht gelaufen)
 - [x] README, Architektur, Prompt-Changelog
 
 ## Tatsächlich ausgeführte Prüfungen
 
 Nach dem Einbau von Gemini (02.12.2026) ausgeführt; Typprüfung, Lint, Unit- und Integrationstests,
-Build und E2E zuletzt auf dem Stand mit Postfach-Anbindung (02.12.2026, 15:10 Uhr):
+Build, E2E und Geheimnis-Scan zuletzt auf dem Stand mit E-Mail-Verläufen (02.12.2026, 16:25 Uhr):
 
 | Prüfung | Ergebnis |
 |---|---|
 | `npm run typecheck` (api inkl. Tests, web, e2e) | bestanden |
 | `npm run lint` (oxlint, type-aware) | ohne Befunde |
-| `npm test` | API 95/95 (11 Dateien, darunter 18 Gemini-Adaptertests mit echtem SDK und injiziertem `fetch` und 11 Tests zum E-Mail-Parsen/Überspringen/Entwurf), Web 8/8 |
-| `npm run test:integration` (echtes PostgreSQL 18 + pgvector 0.8.7, GreenMail 2.1.15) | 41/41 bestanden (7 Dateien, davon 6 Postfach-Tests) |
+| `npm test` | API 101/101 (11 Dateien, darunter 18 Gemini-Adaptertests mit echtem SDK und injiziertem `fetch` und 17 Tests zum E-Mail-Parsen/Überspringen/Entwurf/Verlauf), Web 8/8 |
+| `npm run test:integration` (echtes PostgreSQL 18 + pgvector 0.8.7, GreenMail 2.1.15) | 45/45 bestanden (7 Dateien, davon 10 Postfach-Tests, 4 davon zu Verläufen inkl. REAL-Modus mit Test-Sprachmodell) |
 | `npm run build` | API und Web gebaut |
 | `npm start` (`docker compose up -d --build --wait` auf bestehenden Volumes) | alle Container healthy, Demomodus |
-| `npm run test:e2e` (Playwright) | 10/10 bestanden gegen einen **getrennten** Wegwerf-Stack (`docker compose -p servicepilot-e2e`, Ports 18080/15432/13143, Umgebung aus `.env.example` mit `MAIL_ENABLED=true`, Demomodus, keine Schlüssel); der Postfach-Test zusätzlich einzeln wiederholt (bestanden). Der lokale Haupt-Stack läuft im KI-Modus und blieb unberührt |
+| `npm run test:e2e` (Playwright) | 10/10 bestanden gegen einen **getrennten** Wegwerf-Stack (`docker compose -p servicepilot-e2e`, Ports 18080/15432/13143, Umgebung aus `.env.example` mit `MAIL_ENABLED=true`, Demomodus, keine Schlüssel); der Postfach-Test umfasst jetzt die Antwort des Kunden (Zuordnung, „Neue Nachricht“, Verlauf, erneute Analyse). Der lokale Haupt-Stack blieb unberührt |
 | Browser (getrennter Stack, 800 px) | `mail:demo` ⇒ *Postfach abrufen*: „3 E-Mails als Anfragen übernommen. Übersprungen: 1 automatische Antwort.“; Kontaktformular-Mail mit Reply-To und Anhang-Hinweis; Analyse ⇒ Freigabe ⇒ Entwurf im Ordner „Drafts“ an die Reply-To-Adresse; Einstellungen mit Postfach-Abschnitt |
-| Geheimnis-Scan (Schlüsselwerte aus `.env`, Postfach-Passwort falls gesetzt, typische Muster) | 221 Dateien, 0 Funde |
+| Browser, E-Mail-Verläufe (getrennter Stack) | Entwurf ablegen ⇒ `mail:demo -- --antwort` ⇒ *Postfach abrufen*: „1 Antwort der Anfrage ANF-1001 zugeordnet.“, Anfrage oben mit „In Prüfung“ und „Neue Nachricht“; Arbeitsbereich mit Hinweis, Verlauf (Entwurf aufklappbar), „Diese Fassung liegt bereits im Postfach“ nach erneuter Freigabe derselben Revision; Entwurfs-Hinweis „als Antwort auf die neueste Nachricht des Kunden“ |
+| Migration 0004/0005 auf einer **Kopie** der Benutzerdatenbank (`pg_dump` ⇒ `servicepilot_migtest`) | 3 E-Mail-Anfragen als `IN`, 1 abgelegter Entwurf als `OUT` (Text = Freigabetext, Empfänger = Reply-To), `inquiry_emails` entfernt. Danach wurde die Benutzerdatenbank mit `npm start` migriert (vorher mit `pg_dump` gesichert); alle 3 E-Mail-Anfragen sind erhalten |
+| Geheimnis-Scan (Schlüsselwerte aus `.env`, Postfach-Passwort falls gesetzt, typische Muster) | 225 Dateien, 0 Funde |
 | REAL-Verdrahtung ohne Netzwerk (Dummy-Schlüssel, Worker aus, Testdatenbank) | `gemini`: Sprachmodell `gemini-3.8-flash`, Embeddings `gemini-embedding-2`/1536, `/api/system/info` meldet „Google Gemini“; `openai`: `gpt-6-luna`, `text-embedding-3-small`/1536, „OpenAI“ |
 | `scripts/start.mjs` mit `AI_MODE=real` ohne `GEMINI_API_KEY` bzw. mit `AI_PROVIDER=claude` | Abbruch vor Docker mit Hinweis auf https://aistudio.google.com/apikey bzw. „unbekannt“ |
 | Browser (Einstellungen im Demomodus) | Seite vollständig, Preisquelle „Gemini API Free Tier“, keine neuen Konsolenfehler |
@@ -165,6 +190,9 @@ Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (s
 - Gemini: `generateContent` ist laut Google „legacy“ (vollständig unterstützt); Umstellung auf die
   Interactions API (mit `store: false`) prüfen, falls `generateContent` abgekündigt wird.
 - Free Tier: Inhalte dürfen von Google zur Produktverbesserung genutzt werden – nur fiktive Daten.
+- E-Mail-Verläufe: nur mit simulierten Antworten im Testpostfach geprüft – ob echte E-Mail-Programme
+  beim Senden des Entwurfs `References` und Betreff übernehmen, ist offen. CI für diesen Stand
+  steht aus (nach Commit/Push).
 - Postfach: nur gegen GreenMail geprüft, nicht gegen einen echten Anbieter; OAuth2 (Microsoft 365,
   Gmail ohne App-Passwort) nicht umgesetzt. Mögliche nächste Schritte: Anhänge anzeigen, Analyse direkt nach dem Abruf anstoßen
   (optional), mehrere Postfächer.

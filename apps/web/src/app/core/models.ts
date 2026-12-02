@@ -62,6 +62,9 @@ export interface InquiryListItem {
   latestAnswerability: Answerability | null;
   latestAnalysisStatus: RunStatus | null;
   latestAnalysisMode: AiMode | null;
+  lastFollowUpAt: string | null;
+  /** A follow-up e-mail arrived after the latest analysis. */
+  newMessage: boolean;
 }
 
 export interface Inquiry {
@@ -77,24 +80,45 @@ export interface Inquiry {
   source: InquirySource;
   createdAt: string;
   updatedAt: string;
+  /** Latest follow-up e-mail of the customer (null = none). */
+  lastFollowUpAt: string | null;
   createdByName: string | null;
 }
 
-/** E-mail origin of an inquiry and the reply draft in the mailbox. */
-export interface InquiryEmail {
-  fromAddress: string;
+export type MailDirection = 'IN' | 'OUT';
+
+/** One e-mail of the conversation: received from the customer (IN) or stored as reply draft (OUT). */
+export interface MailMessage {
+  id: string;
+  direction: MailDirection;
+  /** null only for reply drafts from before conversations were recorded. */
+  fromAddress: string | null;
   fromName: string | null;
   replyToAddress: string | null;
   replyToName: string | null;
-  originalSubject: string;
+  toAddress: string | null;
+  toName: string | null;
+  subject: string;
+  body: string;
   receivedAt: string | null;
+  /** Folder: inbox for received e-mails, drafts folder for stored replies. */
   mailbox: string;
   attachmentCount: number;
   truncated: boolean;
-  draftSavedAt: string | null;
-  draftSavedRevision: number | null;
-  draftSavedByName: string | null;
-  draftFolder: string | null;
+  /** Approved draft revision a stored reply is based on (OUT only). */
+  draftRevision: number | null;
+  createdByName: string | null;
+  createdAt: string;
+}
+
+export interface MailThread {
+  /** Oldest first. */
+  messages: MailMessage[];
+  /** Recipient of the next reply (Reply-To or sender of the latest e-mail of the customer). */
+  replyTo: { address: string; name: string | null } | null;
+  lastDraft: MailMessage | null;
+  /** The customer wrote again after the latest stored reply draft. */
+  answeredDraft: boolean;
 }
 
 export type MailSkipReason = 'AUTO_REPLY' | 'BULK' | 'OWN_ADDRESS' | 'NO_SENDER' | 'DUPLICATE' | 'UNREADABLE';
@@ -112,6 +136,9 @@ export interface MailFetchSummary {
   fetchedAt: string;
   imported: number;
   inquiries: { id: string; referenceNumber: number; subject: string }[];
+  /** Answers of customers attached to existing inquiries. */
+  followUps: number;
+  followUpInquiries: { id: string; referenceNumber: number; subject: string }[];
   skipped: Partial<Record<MailSkipReason, number>>;
   tooLarge: number;
   moreAvailable: boolean;
@@ -244,7 +271,10 @@ export interface Approval {
 
 export interface InquiryDetail {
   inquiry: Inquiry;
-  email: InquiryEmail | null;
+  /** E-mail conversation; null for inquiries entered in the form. */
+  email: MailThread | null;
+  /** A follow-up e-mail arrived after the latest analysis – analyse again to consider it. */
+  newMessage: boolean;
   draft: Draft | null;
   latestAnalysis: Analysis | null;
   analyses: AnalysisListItem[];

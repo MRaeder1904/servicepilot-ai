@@ -14,7 +14,7 @@ import {
   HistoryEvent,
   Inquiry,
   InquiryDetail,
-  InquiryEmail,
+  MailThread,
   InquiryListItem,
   InquirySample,
   KnowledgeCategory,
@@ -102,8 +102,8 @@ export class ApiService {
   mailStatus(): Observable<MailStatus> {
     return this.http.get<MailStatus>('/api/mail/status');
   }
-  saveMailDraft(inquiryId: string, expectedRevision: number): Observable<InquiryEmail> {
-    return this.http.post<InquiryEmail>(`/api/inquiries/${inquiryId}/mail-draft`, { expectedRevision });
+  saveMailDraft(inquiryId: string, expectedRevision: number): Observable<MailThread> {
+    return this.http.post<MailThread>(`/api/inquiries/${inquiryId}/mail-draft`, { expectedRevision });
   }
 
   // Knowledge base ----------------------------------------------------------

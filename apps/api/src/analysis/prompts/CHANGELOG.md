@@ -20,6 +20,12 @@ OpenAI bleibt umschaltbar. Prompttext und Ausgabeschema sind unverändert; ein T
 dass das Schema nur Schlüsselwörter verwendet, die Gemini für `responseJsonSchema` unterstützt.
 Auch bis dahin hat kein REAL-Lauf stattgefunden.
 
+Anmerkung zu `analysis-v1` (02.12.2026, E-Mail-Verläufe): Bei Anfragen aus dem Postfach, auf die
+der Kunde geantwortet hat, enthält der `<anfrage>`-Block den Gesprächstext – alle E-Mails des
+Kunden, ab der zweiten mit der Zeile `--- Weitere Nachricht vom <Datum> Uhr ---`. Prompttext,
+Ausgabeschema und Version sind unverändert. Die Evaluationsfälle enthalten keine Verläufe; für
+solche Anfragen gibt es keine Messung.
+
 Regeln für Änderungen:
 
 1. Prompt nur anhand der **DEV**-Fälle des Evaluationsdatensatzes weiterentwickeln.

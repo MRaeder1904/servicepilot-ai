@@ -1,12 +1,18 @@
 import MailComposer from 'nodemailer/lib/mail-composer';
 import {
   buildReplyDraft,
+  conversationText,
   EMPTY_BODY_TEXT,
+  MAX_CONVERSATION_LENGTH,
   MAX_MESSAGE_LENGTH,
   MAX_SUBJECT_LENGTH,
   parseMail,
+  referencedMessageIds,
+  referenceNumberInSubject,
+  replyReferences,
   replySubject,
   skipReason,
+  threadReplySubject,
   toIncomingMail,
 } from './mail-message.js';
 
@@ -130,19 +136,27 @@ describe('reply draft', () => {
     expect(replySubject('   ')).toBe('Ihre Anfrage');
   });
 
+  it('adds the inquiry reference to the reply subject once', () => {
+    expect(threadReplySubject('Heizung kalt', 1007)).toBe('Re: Heizung kalt [ANF-1007]');
+    expect(threadReplySubject('AW: Re: Heizung kalt [ANF-1007]', 1007)).toBe('AW: Re: Heizung kalt [ANF-1007]');
+    expect(threadReplySubject('', 1001)).toBe('Ihre Anfrage [ANF-1001]');
+    expect(referenceNumberInSubject('AW: Heizung kalt [anf-1007]')).toBe(1007);
+    expect(referenceNumberInSubject('Heizung ANF-1007')).toBeNull();
+  });
+
   it('contains exactly the approved text, the recipient and the thread headers', async () => {
     const text = 'Guten Tag Herr Müller,\n\nder Heizungsnotdienst ist unter 0800 123 456 erreichbar.\n\nMit freundlichen Grüßen\nIhre Musterhaus Immobilienverwaltung';
     const draft = await buildReplyDraft({
       from: { address: OWN, name: 'Musterhaus Immobilienverwaltung' },
       to: { address: 'juergen.mueller@example.org', name: 'Jürgen Müller' },
-      originalSubject: 'Heizung kalt',
-      originalMessageId: '<a1@example.org>',
-      originalReferences: ['<a0@example.org>'],
+      subject: threadReplySubject('Heizung kalt', 1007),
+      inReplyTo: '<a1@example.org>',
+      references: replyReferences(['<a0@example.org>'], '<a1@example.org>'),
       text,
     });
     const parsed = await parse(draft.raw);
     expect(parsed.text?.trimEnd()).toBe(text);
-    expect(parsed.subject).toBe('Re: Heizung kalt');
+    expect(parsed.subject).toBe('Re: Heizung kalt [ANF-1007]');
     expect(parsed.from?.value).toEqual([{ address: OWN, name: 'Musterhaus Immobilienverwaltung' }]);
     expect(parsed.to).toMatchObject({ value: [{ address: 'juergen.mueller@example.org', name: 'Jürgen Müller' }] });
     expect(parsed.inReplyTo).toBe('<a1@example.org>');
@@ -156,14 +170,66 @@ describe('reply draft', () => {
     const draft = await buildReplyDraft({
       from: { address: OWN, name: null },
       to: { address: 'kunde@example.org', name: null },
-      originalSubject: '',
-      originalMessageId: null,
-      originalReferences: [],
+      subject: threadReplySubject('', 1001),
+      inReplyTo: null,
+      references: replyReferences([], null),
       text: 'Antwort',
     });
     const parsed = await parse(draft.raw);
     expect(parsed.inReplyTo).toBeUndefined();
     expect(parsed.references).toBeUndefined();
-    expect(parsed.subject).toBe('Ihre Anfrage');
+    expect(parsed.subject).toBe('Ihre Anfrage [ANF-1001]');
+  });
+
+  it('keeps the References header short in long conversations', () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `<m${i}@example.org>`);
+    const refs = replyReferences(ids, '<neu@example.org>');
+    expect(refs).toHaveLength(20);
+    expect(refs[0]).toBe('<m0@example.org>');
+    expect(refs.at(-1)).toBe('<neu@example.org>');
+  });
+});
+
+describe('conversation', () => {
+  it('reads In-Reply-To and References of an answer (In-Reply-To first, no duplicates)', async () => {
+    const source = plain(['In-Reply-To: <r2@musterhaus.test>', 'References: <a0@example.org> <r2@musterhaus.test>']);
+    const mail = toIncomingMail(await parse(source), source, null);
+    expect(mail.inReplyTo).toBe('<r2@musterhaus.test>');
+    expect(referencedMessageIds(mail)).toEqual(['<r2@musterhaus.test>', '<a0@example.org>']);
+  });
+
+  it('builds the analysis text from all e-mails of the customer, follow-ups dated', () => {
+    const text = conversationText([
+      { body: 'Bei mir tropft Wasser von der Decke.', at: new Date('2026-12-02T09:00:00Z') },
+      { body: 'Nachtrag: Wohnung 7, 2. OG.', at: new Date('2026-12-03T08:15:00Z') },
+    ]);
+    expect(text).toBe('Bei mir tropft Wasser von der Decke.\n\n--- Weitere Nachricht vom 03.12.2026, 09:15 Uhr ---\nNachtrag: Wohnung 7, 2. OG.');
+    expect(conversationText([{ body: 'Nur eine.', at: new Date() }])).toBe('Nur eine.');
+  });
+
+  it('leaves out follow-ups in the middle of very long conversations, keeping the first and the latest', () => {
+    const at = new Date('2026-12-03T08:00:00Z');
+    const long = (label: string) => `${label} ${'x'.repeat(7000)}`;
+    const text = conversationText([
+      { body: long('Erste'), at },
+      { body: long('Zweite'), at },
+      { body: long('Dritte'), at },
+      { body: long('Vierte'), at },
+    ]);
+    expect(text.length).toBeLessThanOrEqual(MAX_CONVERSATION_LENGTH);
+    expect(text.startsWith('Erste')).toBe(true);
+    expect(text).toContain('--- 2 ältere Nachrichten ausgelassen ---');
+    expect(text).not.toContain('Zweite');
+    expect(text).not.toContain('Dritte');
+    expect(text).toContain('Vierte');
+  });
+
+  it('stays within the limit including the omission note', () => {
+    const at = new Date('2026-12-03T08:00:00Z');
+    // Sizes chosen so that the kept e-mails alone almost reach the limit.
+    const messages = [{ body: 'a'.repeat(8000), at }, ...Array.from({ length: 5 }, (_, i) => ({ body: `${i}`.repeat(5938), at }))];
+    const text = conversationText(messages);
+    expect(text).toContain('ältere Nachrichten ausgelassen');
+    expect(text.length).toBeLessThanOrEqual(MAX_CONVERSATION_LENGTH);
   });
 });

@@ -14,9 +14,11 @@ import {
   draftRevisions,
   feedback,
   inquiries,
+  mailMessages,
   replyDrafts,
 } from '../database/schema.js';
 import { fileDownloadPath, formatLocation } from '../documents/documents.service.js';
+import { conversationText } from '../mail/mail-message.js';
 import { FeedbackDto } from './inquiries.schemas.js';
 
 @Injectable()
@@ -34,6 +36,21 @@ export class AnalysisRunsService {
    * creates the reply draft. Later runs never overwrite an existing draft – they can only be
    * adopted explicitly (see DraftsService.adopt), which protects edited and approved replies.
    */
+  /**
+   * Text of the inquiry for the analysis. For e-mail conversations with follow-ups: all e-mails of
+   * the customer (oldest first, each follow-up dated); own replies are not part of it.
+   */
+  private async analysisText(inquiry: typeof inquiries.$inferSelect): Promise<string> {
+    if (inquiry.source !== 'EMAIL' || !inquiry.lastFollowUpAt) return inquiry.message;
+    const incoming = await this.db
+      .select({ body: mailMessages.body, receivedAt: mailMessages.receivedAt, createdAt: mailMessages.createdAt })
+      .from(mailMessages)
+      .where(and(eq(mailMessages.inquiryId, inquiry.id), eq(mailMessages.direction, 'IN')))
+      .orderBy(asc(mailMessages.createdAt), asc(mailMessages.id));
+    if (incoming.length < 2) return inquiry.message;
+    return conversationText(incoming.map((m) => ({ body: m.body, at: m.receivedAt ?? m.createdAt })));
+  }
+
   async run(inquiryId: string, user: AuthUser) {
     const [inquiry] = await this.db.select().from(inquiries).where(eq(inquiries.id, inquiryId));
     if (!inquiry) throw notFound('Anfrage nicht gefunden.');
@@ -67,7 +84,7 @@ export class AnalysisRunsService {
 
     let outcome: AnalysisOutcome;
     try {
-      outcome = await this.engine.analyze(inquiry);
+      outcome = await this.engine.analyze({ ...inquiry, message: await this.analysisText(inquiry) });
     } catch (err) {
       this.logger.error(err instanceof Error ? err.stack : String(err));
       await this.db

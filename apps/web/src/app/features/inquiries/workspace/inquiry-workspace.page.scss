@@ -390,3 +390,62 @@ h1 .ref {
     font-size: 0.85rem;
   }
 }
+
+/* E-mail conversation: further e-mails of the customer and stored reply drafts, oldest first. */
+.thread {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.thread-item {
+  padding-left: 12px;
+  border-left: 3px solid var(--sp-warning);
+  display: grid;
+  gap: 6px;
+  &.out {
+    border-left-color: var(--sp-border);
+  }
+  .message {
+    max-height: 240px;
+  }
+}
+
+.thread-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+  .mat-icon {
+    font-size: 18px;
+    width: 18px;
+    height: 18px;
+  }
+}
+
+summary.thread-head {
+  cursor: pointer;
+  list-style: none;
+  &::-webkit-details-marker {
+    display: none;
+  }
+  .toggle {
+    margin-left: auto;
+    transition: transform 0.15s ease;
+  }
+  .small {
+    flex-basis: 100%;
+  }
+}
+
+details[open] > summary .toggle {
+  transform: rotate(180deg);
+}
+
+.thread-subject {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

@@ -40,12 +40,14 @@ export interface MailAddress {
 export interface IncomingMail {
   messageKey: string;
   messageId: string | null;
+  /** In-Reply-To of the message (null if missing). */
+  inReplyTo: string | null;
   references: string[];
   from: MailAddress;
   replyTo: MailAddress | null;
   /** Subject for the inquiry (whitespace collapsed, shortened if necessary). */
   subject: string;
-  /** Subject as received, used for the reply ("Re: …"). */
+  /** Subject as received (whitespace collapsed, at most 998 characters), used for the reply ("Re: …"). */
   originalSubject: string;
   message: string;
   truncated: boolean;
@@ -120,7 +122,8 @@ export function normalizeBody(text: string | undefined): string {
 export function toIncomingMail(mail: ParsedMail, raw: Buffer, receivedAt: Date | null): IncomingMail {
   const from = firstAddress(mail.from);
   if (!from) throw new Error('E-Mail ohne Absender');
-  const originalSubject = collapse(mail.subject ?? '');
+  // 998 = maximum line length of an e-mail header (RFC 5322)
+  const originalSubject = shorten(collapse(mail.subject ?? ''), 998).text;
   const subject = shorten(originalSubject || '(ohne Betreff)', MAX_SUBJECT_LENGTH).text;
   const body = shorten(normalizeBody(mail.text), MAX_MESSAGE_LENGTH);
   const messageId = mail.messageId?.trim() || null;
@@ -128,6 +131,7 @@ export function toIncomingMail(mail: ParsedMail, raw: Buffer, receivedAt: Date |
   return {
     messageKey: messageId ?? `sha256:${createHash('sha256').update(raw).digest('hex')}`,
     messageId,
+    inReplyTo: mail.inReplyTo?.trim() || null,
     references,
     from,
     replyTo: firstAddress(mail.replyTo),
@@ -147,12 +151,45 @@ export function replySubject(originalSubject: string): string {
   return /^(re|aw)\s*:/i.test(subject) ? subject : `Re: ${subject}`;
 }
 
+/** Reference of an inquiry in reply subjects, e.g. "[ANF-1007]". */
+export const referenceToken = (referenceNumber: number) => `[ANF-${referenceNumber}]`;
+
+/** Reference number from a subject such as "Re: Wasserfleck [ANF-1007]" (null if there is none). */
+export function referenceNumberInSubject(subject: string): number | null {
+  const match = /\[ANF-(\d{1,9})\]/i.exec(subject);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Subject of a reply in a conversation: "Re: <subject> [ANF-n]". The reference lets a later
+ * answer of the customer be matched to the inquiry even if their mail program drops the
+ * In-Reply-To/References headers.
+ */
+export function threadReplySubject(subject: string, referenceNumber: number): string {
+  const base = replySubject(subject);
+  const token = referenceToken(referenceNumber);
+  return base.toUpperCase().includes(token.toUpperCase()) ? base : `${base} ${token}`;
+}
+
+/** Message-IDs an incoming message refers to (In-Reply-To first, then References, newest first). */
+export function referencedMessageIds(mail: Pick<IncomingMail, 'inReplyTo' | 'references'>): string[] {
+  const ids = [mail.inReplyTo, ...[...mail.references].reverse()].filter((id): id is string => !!id?.trim());
+  return [...new Set(ids.map((id) => id.trim()))].slice(0, 50);
+}
+
+/** Keeps the References header short in long conversations (first message + the latest ones). */
+export function replyReferences(references: string[], messageId: string | null): string[] {
+  const chain = messageId ? [...references, messageId] : [...references];
+  return chain.length <= 20 ? chain : [chain[0]!, ...chain.slice(-19)];
+}
+
 export interface ReplyDraftInput {
   from: MailAddress;
   to: MailAddress;
-  originalSubject: string;
-  originalMessageId: string | null;
-  originalReferences: string[];
+  subject: string;
+  /** Message-ID of the message that is answered (the latest e-mail of the customer). */
+  inReplyTo: string | null;
+  references: string[];
   /** Exactly the approved text. */
   text: string;
 }
@@ -162,16 +199,45 @@ export interface ReplyDraftInput {
  * there is no transport: a person sends the draft from their e-mail program.
  */
 export async function buildReplyDraft(input: ReplyDraftInput): Promise<{ raw: Buffer; messageId: string }> {
-  const references = input.originalMessageId ? [...input.originalReferences, input.originalMessageId] : undefined;
   const node = new MailComposer({
     from: { name: input.from.name ?? '', address: input.from.address },
     to: { name: input.to.name ?? '', address: input.to.address },
-    subject: replySubject(input.originalSubject),
-    inReplyTo: input.originalMessageId ?? undefined,
-    references,
+    subject: input.subject,
+    inReplyTo: input.inReplyTo ?? undefined,
+    references: input.references.length ? input.references : undefined,
     date: new Date(),
     text: input.text,
   }).compile();
   const messageId = node.messageId();
   return { raw: await node.build(), messageId };
+}
+
+/** Upper bound for the conversation text handed to the analysis (the first message is always kept). */
+export const MAX_CONVERSATION_LENGTH = 20_000;
+
+const BERLIN = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'medium', timeStyle: 'short' });
+
+/**
+ * Text of all e-mails of the customer for the analysis: the first message unchanged, every
+ * follow-up below a dated separator. Own replies are not included – otherwise details from an
+ * earlier reply would count as "mentioned in the inquiry" in the detail check. If the
+ * conversation is too long, follow-ups in the middle are left out (with a note), the latest kept.
+ */
+const OMISSION_NOTE_RESERVE = 64;
+
+export function conversationText(messages: { body: string; at: Date }[]): string {
+  if (messages.length === 0) return '';
+  const [first, ...rest] = messages;
+  const parts = rest.map((m) => `--- Weitere Nachricht vom ${BERLIN.format(m.at)} Uhr ---\n${m.body}`);
+  // Room for the omission note, so the result never exceeds the limit.
+  let length = first!.body.length + OMISSION_NOTE_RESERVE;
+  const kept: string[] = [];
+  for (let i = parts.length - 1; i >= 0; i--) {
+    if (kept.length > 0 && length + parts[i]!.length + 2 > MAX_CONVERSATION_LENGTH) break;
+    kept.unshift(parts[i]!);
+    length += parts[i]!.length + 2;
+  }
+  const omitted = parts.length - kept.length;
+  const note = omitted > 0 ? [`--- ${omitted === 1 ? '1 ältere Nachricht' : `${omitted} ältere Nachrichten`} ausgelassen ---`] : [];
+  return [first!.body, ...note, ...kept].join('\n\n');
 }

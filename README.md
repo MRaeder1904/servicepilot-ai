@@ -35,7 +35,7 @@ E-Mail-Domains (`.example`, `.test`) sind fiktiv.
   gibt keinen automatischen Versand.
 - **Postfach-Anbindung (optional):** Ungelesene E-Mails aus einem IMAP-Postfach werden zu Anfragen;
   die freigegebene Antwort landet als **Entwurf** im Postfach. Gesendet wird sie dort von Menschen,
-  nicht von ServicePilot.
+  nicht von ServicePilot. Antwortet der Kunde, landet seine E-Mail im **Verlauf derselben Anfrage**.
 - **Ehrliche Evaluation:** 33 Evaluationsfälle mit DEV/TEST-Trennung – eingestellt wird nur auf DEV, TEST
   wird einmal gemessen; im README stehen nur [tatsächlich gemessene Werte](#gemessene-ergebnisse).
 
@@ -89,7 +89,7 @@ geprüft (globaler Rollen-Guard); die Frontend-Routenwächter dienen nur der Bed
 | Bereich | Was passiert |
 |---|---|
 | **Anfragen** | Anfrage erfassen (optional mit Gebäude/Wohnung) oder eine von 33 vorbereiteten Demo-Anfragen übernehmen, Analyse ausdrücklich starten |
-| **Postfach** (optional) | Ungelesene E-Mails per IMAP als Anfragen übernehmen (automatische Antworten, Listen-Mails und Dubletten werden übersprungen); freigegebene Antwort als Antwort-Entwurf im Postfach ablegen – ohne Versand, siehe [E-Mail-Postfach anbinden](#e-mail-postfach-anbinden-optional) |
+| **Postfach** (optional) | Ungelesene E-Mails per IMAP als Anfragen übernehmen (automatische Antworten, Listen-Mails und Dubletten werden übersprungen); Antworten des Kunden der bestehenden Anfrage zuordnen (E-Mail-Verlauf, Hinweis „Neue Nachricht“); freigegebene Antwort als Antwort-Entwurf im Postfach ablegen – ohne Versand, siehe [E-Mail-Postfach anbinden](#e-mail-postfach-anbinden-optional) |
 | **Analyse** | Kategorie (5 Klassen), Zusammenfassung, fehlende Angaben, Retrieval passender Abschnitte, Antwortentwurf, Antwortbarkeit (ausreichend/teilweise/unzureichend), Widersprüche, Hinweise auf eingebettete Anweisungen |
 | **Quellen** | Jede Aussage verweist auf einen Abschnitt; das Backend prüft ID, Kontextzugehörigkeit und wörtliches Zitat und ergänzt Titel, Version, Fundstelle (Seite bzw. Zeilen) und Download-Pfad |
 | **Prüfung & Freigabe** | Entwurf bearbeiten, speichern (Revisionsprüfung, 409 bei Konflikten), Original vs. bearbeitete Fassung vergleichen, freigeben (unveränderbare Kopie mit Zeitpunkt und Benutzer), Verlauf |
@@ -392,10 +392,25 @@ Sendebefehl. Standardmäßig ist die Anbindung aus (`MAIL_ENABLED=false`).
    gespeichert noch analysiert (der Arbeitsbereich weist darauf hin), Texte über 8 000 Zeichen werden
    gekürzt.
 4. **Entwurf** – nach der Freigabe legt *Als Entwurf ins Postfach legen* (mit Bestätigung) **genau
-   die freigegebene Fassung** als Antwort im Entwurfsordner ab: `Re: <Betreff>`, `In-Reply-To` und
-   `References` (damit sie im Verlauf der Unterhaltung erscheint), an die Reply-To- bzw.
-   Absenderadresse, ohne Cc/Bcc. Je freigegebener Revision ist das einmal möglich; Zeitpunkt, Person
-   und Ordner zeigt der Arbeitsbereich, der Verlauf protokolliert die Ablage.
+   die freigegebene Fassung** als Antwort auf die **neueste** E-Mail des Kunden im Entwurfsordner ab:
+   `Re: <Betreff> [ANF-<Nr.>]`, `In-Reply-To` und `References` (damit sie im Verlauf der
+   Unterhaltung erscheint), an die Reply-To- bzw. Absenderadresse, ohne Cc/Bcc. Je freigegebener
+   Revision ist das einmal möglich; Zeitpunkt, Person und Ordner zeigt der Arbeitsbereich, der
+   Verlauf protokolliert die Ablage.
+5. **Antworten des Kunden** – eine E-Mail wird der bestehenden Anfrage zugeordnet statt eine neue
+   anzulegen, wenn sie per `In-Reply-To`/`References` auf eine E-Mail der Unterhaltung verweist
+   (auch auf einen abgelegten Entwurf) oder die Vorgangsnummer `[ANF-<Nr.>]` im Betreff trägt – und
+   nur, wenn Absender bzw. Reply-To bereits an der Unterhaltung beteiligt waren. Wer bloß eine
+   Vorgangsnummer kopiert, landet in einer neuen Anfrage. Vergibt das E-Mail-Programm beim Senden des
+   Entwurfs eine neue `Message-ID`, greift die Zuordnung über `References` (sofern es die
+   Kopfzeilen des Entwurfs übernimmt) oder über die Vorgangsnummer im Betreff.
+   Die Anfrage rückt in der Liste nach oben und trägt „Neue Nachricht“, bis sie erneut analysiert
+   wurde; der Arbeitsbereich zeigt den E-Mail-Verlauf (Antworten des Kunden und abgelegte Entwürfe).
+   War die Antwort schon freigegeben, ist sie wieder „In Prüfung“ und muss erneut freigegeben werden
+   (der Freigabeeintrag bleibt in der Historie). Die nächste Analyse liest **alle E-Mails des
+   Kunden** – die erste unverändert, jede weitere mit Datumszeile; eigene Entwürfe gehören nicht dazu,
+   damit die Antwort nicht als Beleg für sich selbst dient. Bei sehr langen Verläufen (über 20 000
+   Zeichen) bleiben die erste und die neuesten E-Mails, dazwischen steht ein Auslassungshinweis.
 
 **Ausprobieren mit dem lokalen Testpostfach** (GreenMail im Docker-Stack, nur IMAP, Inhalte nur im
 Arbeitsspeicher):
@@ -406,6 +421,10 @@ Arbeitsspeicher):
    Kontaktformular-Mail mit Reply-To und Anhang sowie eine Abwesenheitsnotiz.
 3. In der Anfragenliste *Postfach abrufen* ⇒ „3 E-Mails als Anfragen übernommen. Übersprungen:
    1 automatische Antwort.“
+4. Eine Anfrage analysieren, freigeben und *Als Entwurf ins Postfach legen*, dann
+   `npm run mail:demo -- --antwort` – legt eine fiktive Antwort des Kunden auf den neuesten Entwurf
+   ins Testpostfach (als wäre der Entwurf gesendet worden). *Postfach abrufen* ⇒ „1 Antwort der
+   Anfrage ANF-… zugeordnet.“
 
 Den abgelegten Entwurf zeigt jedes E-Mail-Programm, das auf das Testpostfach zugreift (IMAP
 `127.0.0.1:3143`, unverschlüsselt, Benutzer `service@musterhaus.test`, Passwort `servicepilot-test`).
@@ -480,6 +499,7 @@ npm run build        # Backend und Frontend bauen
 npm run typecheck    # TypeScript (api, web, e2e)
 npm run lint         # oxlint (type-aware) für die API
 npm run mail:demo    # fiktive Beispiel-E-Mails ins lokale Testpostfach legen (Docker-Stack)
+npm run mail:demo -- --antwort  # fiktive Antwort des Kunden auf den neuesten abgelegten Entwurf
 npm run screenshots  # README-Screenshots und Vorschaubild neu erzeugen (Playwright, laufender Stack; legt eine Anfrage an)
 ```
 
@@ -632,7 +652,16 @@ Einordnung REAL:
   die Prompt-Injection gelten dieselben Schutzmaßnahmen wie bei erfassten Anfragen). Wird eine
   Freigabe zurückgenommen und neu erteilt, bleibt der ältere Entwurf im Postfach liegen und muss dort
   gelöscht werden (der Arbeitsbereich weist darauf hin). Nach dem Abruf wird die Analyse weiterhin
-  ausdrücklich gestartet, nicht automatisch.
+  ausdrücklich gestartet, nicht automatisch – auch nach einer Antwort des Kunden.
+- **E-Mail-Verläufe:** Die Zuordnung von Antworten ist nur mit simulierten Antworten im Testpostfach
+  geprüft, nicht mit echten E-Mail-Programmen (ob ein Programm beim Senden `References` und Betreff
+  übernimmt, hängt vom Programm ab). Antworten, die direkt im E-Mail-Programm geschrieben werden
+  (ohne Entwurf aus ServicePilot), erscheinen nicht im Verlauf; die Antwort des Kunden darauf wird nur
+  zugeordnet, wenn sie per `References` auf eine gespeicherte E-Mail verweist. Eine Antwort ohne
+  solche Kopfzeilen und ohne Vorgangsnummer wird eine neue Anfrage. Der Kunde kann über die Vorgangsnummer
+  nur Anfragen erreichen, an denen seine Adresse beteiligt war; gefälschte Absenderadressen erkennt
+  ServicePilot nicht (keine SPF/DKIM-Prüfung). Die Evaluationsfälle enthalten keine Verläufe – die
+  gemessenen Werte gelten für einzelne Anfragen.
 - **Skalierung:** exakte Vektorsuche (sequenzieller Scan) – ausreichend für einige tausend
   Abschnitte; für größere Bestände wäre ein HNSW-Index je Embedding-Raum zu ergänzen.
 - `npm audit` meldet eine mittlere Schwachstelle in einem esbuild-Dev-Server, der nur über
@@ -681,6 +710,9 @@ Einordnung REAL:
 Optional mit Testpostfach (siehe [E-Mail-Postfach anbinden](#e-mail-postfach-anbinden-optional)):
 `npm run mail:demo`, *Postfach abrufen*, die Kontaktformular-Anfrage analysieren und freigeben, dann
 *Als Entwurf ins Postfach legen* – die Antwort geht an die Reply-To-Adresse und wird nicht gesendet.
+Mit `npm run mail:demo -- --antwort` und erneutem Abruf antwortet die Kundin: Ihre E-Mail erscheint
+im Verlauf derselben Anfrage, die Freigabe ist zurückgesetzt, „Neue Nachricht“ fordert eine neue
+Analyse an.
 
 Gesprächsstoff: Warum formale Zitatprüfung ≠ Korrektheit, warum kein Demo-Rückfall im REAL-Modus,
 warum TEST-Fälle zurückgehalten werden.

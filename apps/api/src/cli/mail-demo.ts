@@ -1,4 +1,4 @@
-import { ImapFlow } from 'imapflow';
+import { ImapFlow, type FetchMessageObject } from 'imapflow';
 import MailComposer from 'nodemailer/lib/mail-composer';
 import { LOCAL_MAIL_HOSTS, parseEnv } from '../config/env.schema.js';
 import { loadLocalEnvFile } from '../config/load-env.js';
@@ -39,9 +39,54 @@ const SAMPLES: ConstructorParameters<typeof MailComposer>[0][] = [
   },
 ];
 
+/**
+ * `--antwort`: simulates that the customer answered the latest reply draft (as if it had been sent):
+ * a fictional answer with In-Reply-To/References to the draft and the subject incl. reference number.
+ */
+async function appendAnswer(client: ImapFlow, inbox: string, draftsFolder: string | undefined): Promise<string> {
+  const folders = await client.list();
+  const drafts =
+    (draftsFolder ? folders.find((f) => f.path === draftsFolder) : undefined) ??
+    folders.find((f) => f.specialUse === '\\Drafts') ??
+    folders.find((f) => /^(drafts|entw(ü|ue)rfe)$/i.test(f.name));
+  if (!drafts) throw new Error('Im Testpostfach liegt noch kein Entwurfsordner – zuerst eine Antwort als Entwurf ins Postfach legen.');
+
+  const lock = await client.getMailboxLock(drafts.path);
+  let latest: { envelope: NonNullable<FetchMessageObject['envelope']>; references: string } | null = null;
+  try {
+    // Ascending UIDs: the last reply draft is the most recently stored one.
+    for await (const msg of client.fetch('1:*', { envelope: true, headers: ['references'] })) {
+      if (!msg.envelope?.inReplyTo || !msg.envelope.messageId) continue; // only reply drafts
+      const references = msg.headers?.toString('utf8').replace(/^references:\s*/i, '').replace(/\s+/g, ' ').trim() ?? '';
+      latest = { envelope: msg.envelope, references };
+    }
+  } finally {
+    lock.release();
+  }
+  if (!latest) throw new Error('Kein Antwort-Entwurf im Testpostfach – zuerst eine freigegebene Antwort als Entwurf ins Postfach legen.');
+
+  const customer = latest.envelope.to?.[0];
+  if (!customer?.address) throw new Error('Der Entwurf hat keinen Empfänger.');
+  const subject = latest.envelope.subject ?? '';
+  const raw = await new MailComposer({
+    from: { name: customer.name ?? '', address: customer.address },
+    to: latest.envelope.from?.[0]?.address,
+    date: new Date(),
+    subject: /^\s*(re|aw)\s*:/i.test(subject) ? `AW: ${subject.replace(/^\s*(re|aw)\s*:\s*/i, '')}` : `AW: ${subject}`,
+    inReplyTo: latest.envelope.messageId!,
+    references: [...latest.references.split(' ').filter(Boolean), latest.envelope.messageId!],
+    text: 'Guten Tag,\n\nvielen Dank für die schnelle Antwort! Eine Rückfrage habe ich noch: Ab wann gilt das, und an wen kann ich mich bei weiteren Fragen wenden?\n\nViele Grüße',
+  })
+    .compile()
+    .build();
+  await client.append(inbox, raw);
+  return `${customer.address} auf „${subject}“`;
+}
+
 void runCli(async () => {
   loadLocalEnvFile();
   const env = parseEnv(process.env);
+  const answerMode = process.argv.includes('--antwort');
   const host = env.MAIL_IMAP_HOST;
   if (!host || !LOCAL_MAIL_HOSTS.has(host)) {
     throw new Error(
@@ -57,6 +102,18 @@ void runCli(async () => {
     logger: false,
   });
   await client.connect();
+  if (answerMode) {
+    try {
+      const answered = await appendAnswer(client, env.MAIL_INBOX_FOLDER, env.MAIL_DRAFTS_FOLDER);
+      console.log(
+        `Fiktive Antwort von ${answered} in "${env.MAIL_INBOX_FOLDER}" gelegt.\n` +
+          'Jetzt in ServicePilot auf „Postfach abrufen“ klicken – sie wird der bestehenden Anfrage zugeordnet.',
+      );
+    } finally {
+      await client.logout();
+    }
+    return;
+  }
   try {
     for (const sample of SAMPLES) {
       const raw = await new MailComposer({ to: env.MAIL_IMAP_USER, date: new Date(), ...sample }).compile().build();

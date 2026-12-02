@@ -80,6 +80,8 @@ export const inquiryCategory = pgEnum('inquiry_category', [
 export const answerability = pgEnum('answerability', ['SUFFICIENT', 'PARTIAL', 'INSUFFICIENT']);
 export const inquiryStatus = pgEnum('inquiry_status', ['NEW', 'IN_REVIEW', 'APPROVED']);
 export const inquirySource = pgEnum('inquiry_source', ['MANUAL', 'EMAIL']);
+/** IN = received e-mail, OUT = reply draft stored in the mailbox (never sent by the app). */
+export const mailDirection = pgEnum('mail_direction', ['IN', 'OUT']);
 export const runStatus = pgEnum('run_status', ['RUNNING', 'SUCCEEDED', 'FAILED']);
 export const draftStatus = pgEnum('draft_status', ['DRAFT', 'APPROVED']);
 export const revisionChange = pgEnum('revision_change', [
@@ -271,41 +273,59 @@ export const inquiries = pgTable(
     source: inquirySource('source').notNull().default('MANUAL'),
     /** Null for inquiries taken over from the mailbox (no person entered them). */
     createdBy: uuid('created_by').references(() => users.id),
+    /** Time of the latest follow-up e-mail of the customer (null = none). Puts the inquiry back on top of the list. */
+    lastFollowUpAt: timestamp('last_follow_up_at', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     ...timestamps,
   },
   (t) => [index('inquiries_created_idx').on(t.createdAt)],
 );
 
-/** E-mail origin of an inquiry (source = EMAIL) and the reply draft stored in the mailbox. */
-export const inquiryEmails = pgTable('inquiry_emails', {
-  inquiryId: uuid('inquiry_id')
-    .primaryKey()
-    .references(() => inquiries.id, { onDelete: 'cascade' }),
-  /** Message-ID, or "sha256:<hash>" of the raw message if it has none. Prevents duplicate imports. */
-  messageKey: text('message_key').notNull().unique(),
-  /** Original Message-ID (null if missing), used for In-Reply-To/References of the reply. */
-  messageId: text('message_id'),
-  references: jsonb('references').$type<string[]>().notNull().default([]),
-  fromAddress: text('from_address').notNull(),
-  fromName: text('from_name'),
-  /** Reply-To of the original (e.g. contact forms); the reply goes there if set. */
-  replyToAddress: text('reply_to_address'),
-  replyToName: text('reply_to_name'),
-  originalSubject: text('original_subject').notNull(),
-  receivedAt: timestamp('received_at', { withTimezone: true }),
-  mailbox: text('mailbox').notNull(),
-  /** Attachments are not taken over; the count is shown so nobody overlooks them. */
-  attachmentCount: integer('attachment_count').notNull().default(0),
-  /** True if the text was shortened to the maximum inquiry length. */
-  truncated: boolean('truncated').notNull().default(false),
-  draftSavedAt: timestamp('draft_saved_at', { withTimezone: true }),
-  draftSavedRevision: integer('draft_saved_revision'),
-  draftSavedBy: uuid('draft_saved_by').references(() => users.id),
-  draftFolder: text('draft_folder'),
-  draftMessageId: text('draft_message_id'),
-  ...timestamps,
-});
+/**
+ * E-mail conversation of an inquiry (source = EMAIL): every received message (IN) and every reply
+ * draft stored in the mailbox (OUT), in the order they were taken over or stored.
+ */
+export const mailMessages = pgTable(
+  'mail_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    inquiryId: uuid('inquiry_id')
+      .notNull()
+      .references(() => inquiries.id, { onDelete: 'cascade' }),
+    direction: mailDirection('direction').notNull(),
+    /** IN: Message-ID, or "sha256:<hash>" of the raw message if it has none (prevents duplicate imports). OUT: Message-ID of the draft. */
+    messageKey: text('message_key').notNull().unique(),
+    /** Message-ID (null if an incoming message has none); follow-ups are matched against it. */
+    messageId: text('message_id'),
+    /** References chain of this message (used for In-Reply-To/References of the next reply). */
+    references: jsonb('references').$type<string[]>().notNull().default([]),
+    /** Sender; null only for drafts taken over from the former table inquiry_emails. */
+    fromAddress: text('from_address'),
+    fromName: text('from_name'),
+    /** Reply-To of an incoming message (e.g. contact forms); the reply goes there if set. */
+    replyToAddress: text('reply_to_address'),
+    replyToName: text('reply_to_name'),
+    /** Recipient of a reply draft (OUT). */
+    toAddress: text('to_address'),
+    toName: text('to_name'),
+    subject: text('subject').notNull(),
+    /** IN: text as taken over (HTML converted, possibly shortened). OUT: exactly the approved text. */
+    body: text('body').notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }),
+    /** IN: inbox folder; OUT: drafts folder. */
+    mailbox: text('mailbox').notNull(),
+    /** Attachments are not taken over; the count is shown so nobody overlooks them. */
+    attachmentCount: integer('attachment_count').notNull().default(0),
+    /** True if the text was shortened to the maximum inquiry length. */
+    truncated: boolean('truncated').notNull().default(false),
+    /** OUT: approved draft revision that was stored. */
+    draftRevision: integer('draft_revision'),
+    /** OUT: who stored the draft. */
+    createdBy: uuid('created_by').references(() => users.id),
+    ...timestamps,
+  },
+  (t) => [index('mail_messages_inquiry_idx').on(t.inquiryId, t.createdAt), index('mail_messages_message_id_idx').on(t.messageId)],
+);
 
 export const analysisRuns = pgTable(
   'analysis_runs',

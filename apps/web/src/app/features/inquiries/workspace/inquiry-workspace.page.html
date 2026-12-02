@@ -56,6 +56,23 @@
       </div>
     }
 
+    @if (d.newMessage && !analyzing()) {
+      <div class="callout warning new-message" role="status">
+        <mat-icon aria-hidden="true">mark_email_unread</mat-icon>
+        <div class="grow">
+          <strong>Neue Nachricht des Kunden</strong>
+          <p>
+            Am {{ d.inquiry.lastFollowUpAt | date: 'dd.MM.yyyy' }} um {{ d.inquiry.lastFollowUpAt | date: 'HH:mm' }} Uhr kam eine weitere E-Mail zu dieser
+            Anfrage (siehe E-Mail-Verlauf).
+            {{ a ? 'Die letzte Analyse berücksichtigt sie noch nicht – bitte erneut analysieren.' : 'Die Analyse berücksichtigt den gesamten Verlauf.' }}
+            @if (d.draft?.status === 'DRAFT' && d.approvals.length > 0) {
+              Die zuvor freigegebene Antwort ist wieder in Bearbeitung und muss erneut freigegeben werden.
+            }
+          </p>
+        </div>
+      </div>
+    }
+
     @if (d.newerAnalysisAvailable && !analyzing()) {
       <div class="callout info" role="status">
         <mat-icon aria-hidden="true">update</mat-icon>
@@ -138,25 +155,15 @@
   <!-- ===================== Panel: inquiry + detected information ===================== -->
   <ng-template #inquiryPanel>
     <h2 class="panel-title" id="col-inquiry"><mat-icon aria-hidden="true">mail</mat-icon> Anfrage</h2>
-    @if (d.email; as mail) {
+    @if (d.email?.messages?.[0]; as first) {
       <dl class="facts mail-facts" aria-label="Herkunft der E-Mail">
-        <div><dt>E-Mail von</dt><dd>{{ mail.fromName ? mail.fromName + ' ' : '' }}&lt;{{ mail.fromAddress }}&gt;</dd></div>
-        @if (mail.replyToAddress) {
-          <div><dt>Antwort an</dt><dd>{{ mail.replyToName ? mail.replyToName + ' ' : '' }}&lt;{{ mail.replyToAddress }}&gt;</dd></div>
+        <div><dt>E-Mail von</dt><dd>{{ address(first.fromName, first.fromAddress) }}</dd></div>
+        @if (first.replyToAddress) {
+          <div><dt>Antwort an</dt><dd>{{ address(first.replyToName, first.replyToAddress) }}</dd></div>
         }
-        <div><dt>Empfangen</dt><dd>{{ mail.receivedAt ? (mail.receivedAt | date: 'dd.MM.yyyy, HH:mm') : 'unbekannt' }}</dd></div>
+        <div><dt>Empfangen</dt><dd>{{ first.receivedAt ? (first.receivedAt | date: 'dd.MM.yyyy, HH:mm') : 'unbekannt' }}</dd></div>
       </dl>
-      @if (mail.attachmentCount > 0 || mail.truncated) {
-        <div class="callout warning mail-note" role="note">
-          <mat-icon aria-hidden="true">attach_file</mat-icon>
-          <p>
-            @if (mail.attachmentCount > 0) {
-              {{ mail.attachmentCount === 1 ? '1 Anhang wurde' : mail.attachmentCount + ' Anhänge wurden' }} nicht übernommen und nicht analysiert – bitte im Postfach ansehen.
-            }
-            @if (mail.truncated) { Der Text war zu lang und wurde gekürzt; die vollständige E-Mail liegt im Postfach. }
-          </p>
-        </div>
-      }
+      <ng-container *ngTemplateOutlet="mailNote; context: { $implicit: first }" />
     }
     <dl class="facts">
       <div><dt>Name</dt><dd>{{ d.inquiry.customerName || 'nicht angegeben' }}</dd></div>
@@ -164,6 +171,38 @@
       <div><dt>Wohnung</dt><dd>{{ d.inquiry.unit || 'nicht angegeben' }}</dd></div>
     </dl>
     <div class="message" tabindex="0" aria-label="Originalnachricht">{{ d.inquiry.message }}</div>
+
+    @if (d.email && d.email.messages.length > 1) {
+      <h3 class="section-title">E-Mail-Verlauf</h3>
+      <ol class="thread" aria-label="Weitere E-Mails zu dieser Anfrage">
+        @for (m of d.email.messages.slice(1); track m.id) {
+          @let at = m.receivedAt ?? m.createdAt;
+          <li class="thread-item" [class.out]="m.direction === 'OUT'">
+            @if (m.direction === 'IN') {
+              <div class="thread-head">
+                <mat-icon aria-hidden="true">mail</mat-icon>
+                <strong>Nachricht des Kunden</strong>
+                <span class="muted small">{{ at | date: 'dd.MM.yyyy, HH:mm' }} · {{ address(m.fromName, m.fromAddress) }}</span>
+              </div>
+              <p class="muted small thread-subject">Betreff: {{ m.subject || '(ohne Betreff)' }}</p>
+              <div class="message" tabindex="0" [attr.aria-label]="'Nachricht vom ' + (at | date: 'dd.MM.yyyy, HH:mm')">{{ m.body }}</div>
+              <ng-container *ngTemplateOutlet="mailNote; context: { $implicit: m }" />
+            } @else {
+              <details>
+                <summary class="thread-head">
+                  <mat-icon aria-hidden="true">drafts</mat-icon>
+                  <strong>Antwortentwurf{{ m.draftRevision !== null ? ' · Revision ' + m.draftRevision : '' }}</strong>
+                  <mat-icon class="toggle" aria-hidden="true">expand_more</mat-icon>
+                  <span class="muted small">Im Postfach abgelegt {{ m.createdAt | date: 'dd.MM.yyyy, HH:mm' }}{{ m.createdByName ? ' · ' + m.createdByName : '' }}</span>
+                </summary>
+                <p class="muted small thread-subject">An {{ address(m.toName, m.toAddress) }} · Betreff: {{ m.subject }} · Ordner „{{ m.mailbox }}“</p>
+                <div class="message">{{ m.body }}</div>
+              </details>
+            }
+          </li>
+        }
+      </ol>
+    }
 
     <h3 class="section-title detected">Erkannte Angaben</h3>
     @if (!a) {
@@ -301,23 +340,39 @@
         </div>
 
         @if (d.email; as mail) {
-          @if (mail.draftSavedRevision === draft.approvedRevision) {
+          @let stored = mail.lastDraft?.draftRevision === draft.approvedRevision ? mail.lastDraft : null;
+          @if (stored && !mail.answeredDraft) {
             <div class="callout info mail-draft" role="status">
               <mat-icon aria-hidden="true">drafts</mat-icon>
               <p>
                 <strong>Als Entwurf im Postfach</strong>
-                Am {{ mail.draftSavedAt | date: 'dd.MM.yyyy, HH:mm' }} Uhr von {{ mail.draftSavedByName }} im Ordner „{{ mail.draftFolder }}“ abgelegt.
+                Am {{ stored.createdAt | date: 'dd.MM.yyyy, HH:mm' }} Uhr{{ stored.createdByName ? ' von ' + stored.createdByName : '' }} im Ordner „{{ stored.mailbox }}“ abgelegt.
                 Bitte im E-Mail-Programm prüfen und von dort senden.
+              </p>
+            </div>
+          } @else if (stored) {
+            <div class="callout warning mail-draft" role="status">
+              <mat-icon aria-hidden="true">drafts</mat-icon>
+              <p>
+                <strong>Diese Fassung liegt bereits im Postfach</strong>
+                Sie wurde am {{ stored.createdAt | date: 'dd.MM.yyyy, HH:mm' }} Uhr abgelegt – vor der neuen Nachricht des Kunden. Für eine Antwort darauf
+                bitte erneut bearbeiten und freigeben.
               </p>
             </div>
           } @else if (mailEnabled()) {
             <div class="callout info mail-draft" role="note">
               <mat-icon aria-hidden="true">forward_to_inbox</mat-icon>
               <div class="grow">
-                <strong>Antwort an {{ mail.replyToAddress ?? mail.fromAddress }}</strong>
-                <p>Legt die freigegebene Fassung als Antwort-Entwurf ins Postfach. Es wird nichts versendet.</p>
-                @if (mail.draftSavedRevision !== null) {
-                  <p class="small">Revision {{ mail.draftSavedRevision }} liegt bereits als Entwurf im Postfach – bitte diesen älteren Entwurf dort löschen.</p>
+                <strong>Antwort an {{ mail.replyTo?.address }}</strong>
+                <p>
+                  Legt die freigegebene Fassung als Antwort-Entwurf ins Postfach{{ mail.answeredDraft ? ' – als Antwort auf die neueste Nachricht des Kunden' : '' }}.
+                  Es wird nichts versendet.
+                </p>
+                @if (mail.lastDraft && !mail.answeredDraft) {
+                  <p class="small">
+                    {{ mail.lastDraft.draftRevision !== null ? 'Revision ' + mail.lastDraft.draftRevision : 'Ein älterer Entwurf' }} liegt bereits als Entwurf im
+                    Postfach – bitte diesen älteren Entwurf dort löschen.
+                  </p>
                 }
               </div>
               <button mat-flat-button (click)="saveMailDraft()" [disabled]="savingMailDraft()">
@@ -447,3 +502,18 @@
     }
   </ng-template>
 }
+
+<!-- Attachments are not taken over; long texts are shortened – both are pointed out per e-mail. -->
+<ng-template #mailNote let-m>
+  @if (m.attachmentCount > 0 || m.truncated) {
+    <div class="callout warning mail-note" role="note">
+      <mat-icon aria-hidden="true">attach_file</mat-icon>
+      <p>
+        @if (m.attachmentCount > 0) {
+          {{ m.attachmentCount === 1 ? '1 Anhang wurde' : m.attachmentCount + ' Anhänge wurden' }} nicht übernommen und nicht analysiert – bitte im Postfach ansehen.
+        }
+        @if (m.truncated) { Der Text war zu lang und wurde gekürzt; die vollständige E-Mail liegt im Postfach. }
+      </p>
+    </div>
+  }
+</ng-template>

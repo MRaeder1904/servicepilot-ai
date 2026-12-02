@@ -1,5 +1,6 @@
 import MailComposer from 'nodemailer/lib/mail-composer';
 import request from 'supertest';
+import { FakeEmbeddingProvider, FakeLlmProvider, groundedResponder } from '../support/fake-providers.js';
 import { ApiClient, createTestApp, createUser, login, resetDatabase, TestApp } from '../support/test-app.js';
 import { appendToInbox, mailEnv, readFolder, resetTestMailbox } from '../support/test-mailbox.js';
 
@@ -19,6 +20,8 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
   let t: TestApp;
   let support: ApiClient;
   let inquiryId: string;
+  let referenceNumber: number;
+  let approvedRevision: number;
 
   beforeAll(async () => {
     await resetTestMailbox();
@@ -46,8 +49,9 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
     await appendToInbox(await compose({ from: 'gelesen@example.org', subject: 'Schon gelesen', text: 'Wurde bereits bearbeitet.' }), ['\\Seen']);
 
     const summary = (await support.post('/api/mail/fetch').expect(200)).body;
-    expect(summary).toMatchObject({ imported: 1, skipped: { AUTO_REPLY: 1, DUPLICATE: 1 }, tooLarge: 0, moreAvailable: false });
+    expect(summary).toMatchObject({ imported: 1, followUps: 0, skipped: { AUTO_REPLY: 1, DUPLICATE: 1 }, tooLarge: 0, moreAvailable: false });
     inquiryId = summary.inquiries[0].id;
+    referenceNumber = summary.inquiries[0].referenceNumber;
 
     const inbox = await readFolder('INBOX');
     expect(inbox).toHaveLength(4);
@@ -59,15 +63,19 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
 
     const detail = (await support.get(`/api/inquiries/${inquiryId}`).expect(200)).body;
     expect(detail.inquiry.message).toBe('Guten Tag,\n\nin welche Tonne gehören Pizzakartons?\n\nViele Grüße\nJürgen Müller');
-    expect(detail.email).toMatchObject({
+    expect(detail.email).toMatchObject({ replyTo: { address: 'juergen.mueller@example.org', name: 'Jürgen Müller' }, lastDraft: null, answeredDraft: false });
+    expect(detail.email.messages).toHaveLength(1);
+    expect(detail.email.messages[0]).toMatchObject({
+      direction: 'IN',
       fromAddress: 'juergen.mueller@example.org',
       fromName: 'Jürgen Müller',
-      originalSubject: 'Frage zur Mülltrennung',
+      subject: 'Frage zur Mülltrennung',
+      body: detail.inquiry.message,
       mailbox: 'INBOX',
       attachmentCount: 1,
       truncated: false,
-      draftSavedAt: null,
     });
+    expect(detail.newMessage).toBe(false);
     const history = (await support.get(`/api/inquiries/${inquiryId}/history`).expect(200)).body;
     expect(history.map((e: { action: string }) => e.action)).toEqual(['inquiry.imported']);
 
@@ -100,8 +108,17 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
     expect(stale.body.code).toBe('REVISION_CONFLICT');
 
     const info = (await support.post(`/api/inquiries/${inquiryId}/mail-draft`, { expectedRevision: revision }).expect(200)).body;
-    expect(info).toMatchObject({ draftSavedRevision: revision, draftSavedByName: 'Test Support', draftFolder: 'Drafts' });
-    expect(info.draftSavedAt).toBeTruthy();
+    expect(info.lastDraft).toMatchObject({
+      direction: 'OUT',
+      draftRevision: revision,
+      createdByName: 'Test Support',
+      mailbox: 'Drafts',
+      toAddress: 'juergen.mueller@example.org',
+      subject: `Re: Frage zur Mülltrennung [ANF-${referenceNumber}]`,
+      body: approvedText,
+    });
+    expect(info.messages.map((m: { direction: string }) => m.direction)).toEqual(['IN', 'OUT']);
+    approvedRevision = revision;
 
     // The test server starts without a drafts folder -> "Drafts" was created; exactly one draft in it.
     const drafts = await readFolder('Drafts');
@@ -109,7 +126,7 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
     const [stored] = drafts;
     expect(stored!.flags).toEqual(['\\Draft', '\\Seen']);
     expect(stored!.mail.text?.trimEnd()).toBe(approvedText);
-    expect(stored!.mail.subject).toBe('Re: Frage zur Mülltrennung');
+    expect(stored!.mail.subject).toBe(`Re: Frage zur Mülltrennung [ANF-${referenceNumber}]`);
     expect(stored!.mail.to).toMatchObject({ value: [{ address: 'juergen.mueller@example.org', name: 'Jürgen Müller' }] });
     expect(stored!.mail.from?.value).toEqual([{ address: 'service@musterhaus.test', name: 'Musterhaus Immobilienverwaltung' }]);
     expect(stored!.mail.inReplyTo).toBe('<int-1@example.org>');
@@ -121,6 +138,101 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
 
     const history = (await support.get(`/api/inquiries/${inquiryId}/history`).expect(200)).body;
     expect(history[0]).toMatchObject({ action: 'mail.draft_saved', details: { revision, folder: 'Drafts', createdFolder: true } });
+  });
+
+  it('attaches the answer of the customer to the inquiry, reopens the approved reply and asks for a new analysis', async () => {
+    const [draftMail] = await readFolder('Drafts');
+    const draftMessageId = draftMail!.mail.messageId!;
+    const followUpText = 'Danke! Und wohin gehören Eierkartons?';
+    await appendToInbox(
+      await compose({
+        from: { name: 'Jürgen Müller', address: 'juergen.mueller@example.org' },
+        subject: `AW: Re: Frage zur Mülltrennung [ANF-${referenceNumber}]`,
+        messageId: '<int-2@example.org>',
+        inReplyTo: draftMessageId,
+        references: ['<int-1@example.org>', draftMessageId],
+        text: followUpText,
+      }),
+    );
+
+    const summary = (await support.post('/api/mail/fetch').expect(200)).body;
+    expect(summary).toMatchObject({ imported: 0, followUps: 1, followUpInquiries: [{ id: inquiryId, referenceNumber }], skipped: {} });
+
+    // No new inquiry; the answer brings the inquiry back to the top (the form inquiry is newer).
+    const list = (await support.get('/api/inquiries').expect(200)).body;
+    expect(list.total).toBe(2);
+    expect(list.items[0]).toMatchObject({ id: inquiryId, status: 'IN_REVIEW', newMessage: true });
+    expect(list.items[1]).toMatchObject({ subject: 'Per Formular', newMessage: false });
+
+    const detail = (await support.get(`/api/inquiries/${inquiryId}`).expect(200)).body;
+    expect(detail.newMessage).toBe(true);
+    expect(detail.inquiry.status).toBe('IN_REVIEW');
+    expect(detail.inquiry.message).toBe('Guten Tag,\n\nin welche Tonne gehören Pizzakartons?\n\nViele Grüße\nJürgen Müller');
+    // The approved reply answered the previous state: back to editing, the approval record stays.
+    expect(detail.draft).toMatchObject({ status: 'DRAFT', revision: approvedRevision });
+    expect(detail.approvals).toHaveLength(1);
+    expect(detail.email.messages.map((m: { direction: string }) => m.direction)).toEqual(['IN', 'OUT', 'IN']);
+    expect(detail.email.messages[2]).toMatchObject({
+      fromAddress: 'juergen.mueller@example.org',
+      subject: `AW: Re: Frage zur Mülltrennung [ANF-${referenceNumber}]`,
+      body: followUpText,
+    });
+    expect(detail.email.answeredDraft).toBe(true);
+    const history = (await support.get(`/api/inquiries/${inquiryId}/history`).expect(200)).body;
+    expect(history[0]).toMatchObject({ action: 'inquiry.follow_up_received', actorName: 'Test Support', details: { reopened: true, attachments: 0, truncated: false } });
+
+    // A new analysis considers the conversation; the hint disappears.
+    await support.post(`/api/inquiries/${inquiryId}/analyses`).expect(201);
+    expect((await support.get(`/api/inquiries/${inquiryId}`).expect(200)).body.newMessage).toBe(false);
+    expect((await support.get('/api/inquiries').expect(200)).body.items[0]).toMatchObject({ id: inquiryId, newMessage: false });
+  });
+
+  it('stores a new reply draft only for a new approved version – answering the latest e-mail of the customer', async () => {
+    // Approving the unchanged text again does not lead to a second identical draft.
+    await support.post(`/api/inquiries/${inquiryId}/draft/approve`, { expectedRevision: approvedRevision }).expect(200);
+    const same = await support.post(`/api/inquiries/${inquiryId}/mail-draft`, { expectedRevision: approvedRevision }).expect(409);
+    expect(same.body.code).toBe('MAIL_DRAFT_EXISTS');
+
+    await support.post(`/api/inquiries/${inquiryId}/draft/reopen`, { expectedRevision: approvedRevision }).expect(200);
+    const answer = 'Guten Tag Herr Müller,\n\nEierkartons gehören ins Altpapier.\n\nMit freundlichen Grüßen\nIhre Musterhaus Immobilienverwaltung';
+    await support.put(`/api/inquiries/${inquiryId}/draft`, { text: answer, expectedRevision: approvedRevision }).expect(200);
+    const revision = approvedRevision + 1;
+    await support.post(`/api/inquiries/${inquiryId}/draft/approve`, { expectedRevision: revision }).expect(200);
+    const info = (await support.post(`/api/inquiries/${inquiryId}/mail-draft`, { expectedRevision: revision }).expect(200)).body;
+    expect(info.messages.map((m: { direction: string }) => m.direction)).toEqual(['IN', 'OUT', 'IN', 'OUT']);
+    expect(info.answeredDraft).toBe(false);
+    expect(info.lastDraft).toMatchObject({ draftRevision: revision, body: answer, toAddress: 'juergen.mueller@example.org' });
+
+    const drafts = await readFolder('Drafts');
+    expect(drafts).toHaveLength(2);
+    const first = drafts.find((d) => d.mail.text?.includes('Pizzakartons'))!;
+    const second = drafts.find((d) => d.mail.text?.includes('Eierkartons'))!;
+    expect(second.mail.subject).toBe(`AW: Re: Frage zur Mülltrennung [ANF-${referenceNumber}]`);
+    expect(second.mail.inReplyTo).toBe('<int-2@example.org>');
+    expect(second.mail.references).toEqual(['<int-1@example.org>', first.mail.messageId, '<int-2@example.org>']);
+    approvedRevision = revision;
+  });
+
+  it('assigns by reference number only within the conversation – strangers and new topics become new inquiries', async () => {
+    const subject = `Noch eine Frage [ANF-${referenceNumber}]`;
+    // Customer of the conversation, reference in the subject, but without thread headers -> attached.
+    await appendToInbox(await compose({ from: 'juergen.mueller@example.org', subject, messageId: '<int-3@example.org>', text: 'Gilt das auch für Joghurtbecher?' }));
+    // Someone else who copies the reference -> no access to the conversation, new inquiry.
+    await appendToInbox(await compose({ from: 'fremd@example.org', subject, messageId: '<int-4@example.org>', text: 'Ich habe auch eine Frage.' }));
+    // Same customer, new topic without reference or headers -> new inquiry.
+    await appendToInbox(await compose({ from: 'juergen.mueller@example.org', subject: 'Garage', messageId: '<int-5@example.org>', text: 'Ist ein Garagenplatz frei?' }));
+    // The answer from before delivered twice -> duplicate.
+    await appendToInbox(await compose({ from: 'juergen.mueller@example.org', subject: 'AW: Kopie', messageId: '<int-2@example.org>', text: 'Kopie' }));
+
+    const summary = (await support.post('/api/mail/fetch').expect(200)).body;
+    expect(summary).toMatchObject({ imported: 2, followUps: 1, followUpInquiries: [{ id: inquiryId }], skipped: { DUPLICATE: 1 } });
+    expect(summary.inquiries.map((i: { subject: string }) => i.subject).sort()).toEqual(['Garage', subject]);
+
+    const detail = (await support.get(`/api/inquiries/${inquiryId}`).expect(200)).body;
+    expect(detail.email.messages.map((m: { body: string }) => m.body).at(-1)).toBe('Gilt das auch für Joghurtbecher?');
+    expect(detail.inquiry.status).toBe('IN_REVIEW');
+    expect(detail.draft.status).toBe('DRAFT');
+    expect(detail.newMessage).toBe(true);
   });
 
   it('uses the Reply-To of contact forms and converts HTML with attachments to text', async () => {
@@ -137,7 +249,8 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
     expect(summary.imported).toBe(1);
     const detail = (await support.get(`/api/inquiries/${summary.inquiries[0].id}`).expect(200)).body;
     expect(detail.inquiry).toMatchObject({ customerName: 'Lea Exempel', message: 'An der Decke ist ein Wasserfleck.' });
-    expect(detail.email).toMatchObject({ fromAddress: 'formular@musterhaus.test', replyToAddress: 'lea.exempel@example.org', attachmentCount: 1 });
+    expect(detail.email.messages[0]).toMatchObject({ fromAddress: 'formular@musterhaus.test', replyToAddress: 'lea.exempel@example.org', attachmentCount: 1 });
+    expect(detail.email.replyTo).toEqual({ address: 'lea.exempel@example.org', name: 'Lea Exempel' });
   });
 
   it('reports wrong credentials and an unreachable mailbox instead of failing silently', async () => {
@@ -159,6 +272,67 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
     } finally {
       await offline.close();
     }
+  });
+});
+
+describe('Mailbox in REAL mode: the analysis reads the whole conversation of the customer', () => {
+  let t: TestApp;
+  let support: ApiClient;
+  const llm = new FakeLlmProvider(groundedResponder);
+
+  beforeAll(async () => {
+    await resetTestMailbox();
+    t = await createTestApp({
+      env: { AI_MODE: 'real', GEMINI_API_KEY: 'unused-in-tests', RETRIEVAL_MIN_SIMILARITY: '0.15', ...mailEnv() },
+      llm,
+      embedding: new FakeEmbeddingProvider(),
+    });
+    await resetDatabase(t.db);
+    await createUser(t.db, 'admin@test.example', 'ADMIN');
+    await createUser(t.db, 'support@test.example', 'SUPPORT');
+    const admin = await login(t.http, 'admin@test.example');
+    await admin
+      .upload('/api/documents', { name: 'muell.md', content: Buffer.from('# Müll\n\nPizzakartons und Eierkartons gehören in die blaue Tonne.') }, { title: 'Mülltrennung', category: 'HAUSORDNUNG' })
+      .expect(201);
+    await t.drain();
+    support = await login(t.http, 'support@test.example');
+  });
+  afterAll(() => t?.close());
+
+  it('sends all e-mails of the customer to the model, follow-ups dated – but not the own reply', async () => {
+    await appendToInbox(await customerMail());
+    const id = (await support.post('/api/mail/fetch').expect(200)).body.inquiries[0].id;
+    await support.post(`/api/inquiries/${id}/analyses`).expect(201);
+    expect(llm.requests.at(-1)!.prompt).toContain('in welche Tonne gehören Pizzakartons?');
+    expect(llm.requests.at(-1)!.prompt).not.toContain('Weitere Nachricht vom');
+
+    // Approved reply with a recognisable text, stored as draft in the mailbox.
+    const draft = (await support.get(`/api/inquiries/${id}`).expect(200)).body.draft;
+    const reply = 'Guten Tag Herr Müller,\n\nAntwortkennung 4711: Pizzakartons gehören in die blaue Tonne.\n\nMit freundlichen Grüßen\nIhre Musterhaus Immobilienverwaltung';
+    await support.put(`/api/inquiries/${id}/draft`, { text: reply, expectedRevision: draft.revision }).expect(200);
+    await support.post(`/api/inquiries/${id}/draft/approve`, { expectedRevision: draft.revision + 1 }).expect(200);
+    await support.post(`/api/inquiries/${id}/mail-draft`, { expectedRevision: draft.revision + 1 }).expect(200);
+    const [stored] = await readFolder('Drafts');
+
+    await appendToInbox(
+      await compose({
+        from: { name: 'Jürgen Müller', address: 'juergen.mueller@example.org' },
+        subject: 'AW: Re: Frage zur Mülltrennung',
+        messageId: '<real-2@example.org>',
+        inReplyTo: stored!.mail.messageId!,
+        text: 'Nachtrag: Und die Eierkartons?',
+      }),
+    );
+    expect((await support.post('/api/mail/fetch').expect(200)).body).toMatchObject({ imported: 0, followUps: 1 });
+    await support.post(`/api/inquiries/${id}/analyses`).expect(201);
+
+    const prompt = llm.requests.at(-1)!.prompt;
+    const first = prompt.indexOf('in welche Tonne gehören Pizzakartons?');
+    const followUp = prompt.search(/--- Weitere Nachricht vom \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2} Uhr ---\nNachtrag: Und die Eierkartons\?/);
+    expect(first).toBeGreaterThan(-1);
+    expect(followUp).toBeGreaterThan(first);
+    // The own reply is not a statement of the customer and must not be used as evidence.
+    expect(prompt).not.toContain('Antwortkennung 4711');
   });
 });
 

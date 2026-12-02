@@ -6,7 +6,7 @@
 erDiagram
   users ||--o{ sessions : "hat"
   users ||--o{ inquiries : "erfasst"
-  inquiries ||--o| inquiry_emails : "Herkunft E-Mail"
+  inquiries ||--o{ mail_messages : "E-Mail-Verlauf"
   documents ||--o{ document_versions : "Versionen"
   documents |o--o| document_versions : "active_version_id"
   document_versions ||--o{ chunks : "Abschnitte"
@@ -33,7 +33,7 @@ erDiagram
 | `embedding_spaces` | eindeutig je Anbieter + Modell + Dimension + Vorverarbeitung + Eingabeformat |
 | `chunk_embeddings` | dimensionsloser `vector` + `dimension` mit `CHECK (vector_dims(embedding) = dimension)`; PK (chunk, space) ⇒ idempotente Indexierung |
 | `inquiries` | Betreff, Text, Kundenname, Gebäude/Wohnung, Status; `source` = `MANUAL` oder `EMAIL`; `created_by` ist bei E-Mail-Anfragen leer |
-| `inquiry_emails` | nur bei `source = EMAIL`: `message_key` (Message-ID, sonst SHA-256 der Rohdaten; UNIQUE ⇒ keine Doppelübernahme), Absender, Reply-To, Betreff, `Message-ID`/`References` für den Antwort-Thread, Empfangszeit, Anhangzahl, gekürzt-Kennzeichen; abgelegter Entwurf (Revision, Zeitpunkt, Benutzer, Ordner, Message-ID) |
+| `mail_messages` | nur bei `source = EMAIL`: alle E-Mails der Unterhaltung, älteste zuerst – `direction` `IN` (vom Kunden übernommen) oder `OUT` (als Entwurf abgelegte Antwort); `message_key` (Message-ID, sonst SHA-256 der Rohdaten; UNIQUE ⇒ keine Doppelübernahme), `message_id`/`references` für die Zuordnung, Absender, Reply-To, Empfänger, Betreff, Text, Empfangszeit, Ordner, Anhangzahl, gekürzt-Kennzeichen; bei `OUT` die freigegebene Revision und die Person. `inquiries.last_follow_up_at` hält den Eingang der letzten Antwort des Kunden (Datenbankzeit) |
 | `analysis_runs` | Modus, Anbieter, Modell, Promptversion, Retrieval-Details, validiertes Ergebnis, Hinweise, Token (Input, davon gecacht/Cache-Schreiben, Output, davon Reasoning), Dauer, Rohausgabe (nur Admin-API) |
 | `analysis_sources` | genau die Abschnitte, die der Generator erhalten hat, mit Rang, Score, `cited` |
 | `reply_drafts` | Original (Analyse) und aktuelle Fassung, `revision` für optimistisches Locking, Freigabestatus |
@@ -68,9 +68,9 @@ wird nur zum Zusammensetzen der Entwurfsnachricht verwendet (`MailComposer`).
 | Baustein | Aufgabe |
 |---|---|
 | `MailboxClient` / `ImapMailbox` | Schnittstelle zum Postfach (imapflow): ungelesene Nachrichten lesen, als gelesen markieren, Entwurf per `APPEND` mit `\Draft` ablegen, Entwurfsordner finden bzw. anlegen. Eine Verbindung je Vorgang, Zeitlimits, TLS-Zertifikatsprüfung bleibt an. Fehler ⇒ 502 `MAIL_AUTH_FAILED`, `MAIL_FOLDER_NOT_FOUND`, `MAIL_TLS_FAILED`, `MAIL_UNAVAILABLE` (Details nur im Log) |
-| `mail-message.ts` | reine Funktionen: Parsen (mailparser, HTML ⇒ Text), Überspringen (automatische Antworten, Listen, eigene Adresse), Normalisieren/Kürzen, Antwort-Betreff, Entwurf mit `In-Reply-To`/`References` |
-| `MailImportService` | Abruf: höchstens ein Lauf gleichzeitig (weitere Aufrufe warten auf denselben Lauf); je Nachricht eine Transaktion (Anfrage + `inquiry_emails` + Audit); danach alle verarbeiteten Nachrichten als gelesen markieren; letzter Abruf/Fehler im Speicher für die Einstellungsseite |
-| `MailDraftsService` | Entwurf ablegen: Zeile in `inquiry_emails` gesperrt (`FOR UPDATE`), Prüfungen (E-Mail-Anfrage, freigegeben, erwartete Revision, noch nicht abgelegt), Text aus `approvals`, `APPEND`, Vermerk + Audit |
+| `mail-message.ts` | reine Funktionen: Parsen (mailparser, HTML ⇒ Text), Überspringen (automatische Antworten, Listen, eigene Adresse), Normalisieren/Kürzen, Antwort-Betreff mit Vorgangsnummer `[ANF-n]`, referenzierte Message-IDs, `References`-Kette (höchstens 20), Gesprächstext für die Analyse, Entwurf mit `In-Reply-To`/`References` |
+| `MailImportService` | Abruf: höchstens ein Lauf gleichzeitig (weitere Aufrufe warten auf denselben Lauf); je Nachricht eine Transaktion – neue Anfrage (Anfrage + `mail_messages` + Audit) oder Antwort in einer bestehenden Unterhaltung (siehe unten); danach alle verarbeiteten Nachrichten als gelesen markieren; letzter Abruf/Fehler im Speicher für die Einstellungsseite |
+| `MailDraftsService` | Entwurf ablegen: Anfrage gesperrt (`FOR UPDATE`), Prüfungen (E-Mail-Anfrage, freigegeben, erwartete Revision, diese Revision noch nicht abgelegt), Text aus `approvals`, Antwort auf die neueste E-Mail des Kunden, `APPEND`, `OUT`-Zeile + Audit |
 | `MailPoller` | optionaler Abruf im Intervall (`MAIL_POLL_INTERVAL_SEC`, nur mit `WORKER_ENABLED`); wartet beim Herunterfahren auf einen laufenden Abruf |
 
 **Wiederholbarkeit:** Wird eine Nachricht übernommen, aber das Markieren als gelesen scheitert
@@ -80,13 +80,34 @@ erfolgreichem `APPEND` das Speichern in der Datenbank, liegt der Entwurf im Post
 zu sein; ein erneuter Versuch legt ihn dann ein zweites Mal ab. Die Zeilensperre verhindert nur
 gleichzeitige Doppelablagen.
 
+**E-Mail-Verläufe:** Beim Abruf sucht `findConversation` zuerst über `In-Reply-To` und
+`References` (neueste zuerst, höchstens 50) eine gespeicherte E-Mail mit dieser `message_id` –
+eingegangene E-Mails wie abgelegte Entwürfe –, danach über die Vorgangsnummer `[ANF-n]` im Betreff
+(nur Anfragen aus dem Postfach). Ein Treffer zählt nur, wenn Absender oder Reply-To der neuen E-Mail
+in dieser Unterhaltung schon als Absender, Reply-To oder Empfänger vorkommt (Vergleich ohne
+Groß-/Kleinschreibung); sonst entsteht eine neue Anfrage. Die Antwort wird in einer Transaktion mit
+gesperrter Anfrage gespeichert: `IN`-Zeile, `last_follow_up_at = now()`, bei Status `APPROVED`
+zurück auf `IN_REVIEW` und Entwurf auf `DRAFT` (der Freigabeeintrag bleibt unverändert), Audit
+`inquiry.follow_up_received` mit `reopened`. „Neue Nachricht“ (Liste und Arbeitsbereich) gilt,
+solange `last_follow_up_at` jünger ist als die letzte Analyse; beide Zeitpunkte stammen aus der
+Datenbank, damit eine abweichende Uhr des API-Rechners nichts verfälscht. Die Analyse erhält bei
+Anfragen mit Antworten den Gesprächstext aller `IN`-E-Mails (älteste zuerst, ab der zweiten mit
+Zeile `--- Weitere Nachricht vom <Datum> Uhr ---`, höchstens 20 000 Zeichen: erste und neueste
+E-Mails, dazwischen ein Auslassungshinweis) im selben `<anfrage>`-Block; `OUT`-Entwürfe nicht,
+sonst würde die Detailprüfung Angaben aus der eigenen Antwort als vom Kunden genannt werten. Die
+Migration `0004_mail_threads` überträgt bestehende Daten (eingegangene E-Mail als `IN`,
+abgelegter Entwurf mit dem Text der Freigabe als `OUT`), `0005_drop_inquiry_emails` entfernt die
+alte Tabelle.
+
 **Inhalte aus E-Mails** sind Daten wie jede erfasste Anfrage: gleiche Prompt-Injection-Maßnahmen,
 keine automatische Analyse, keine Verarbeitung von Anhängen. Unverschlüsselte Verbindungen
 (`MAIL_IMAP_SECURITY=none`) lehnt das Env-Schema für andere Hosts als das lokale Testpostfach ab.
 
 **Tests:** Unit-Tests für die reinen Funktionen; Integrationstests gegen ein echtes IMAP-Testpostfach
-(GreenMail, eigenes Konto, wird vor jedem Test geleert); ein Playwright-Test vom Eingang bis zum
-Entwurf im Postfach.
+(GreenMail, eigenes Konto, wird vor jedem Test geleert), darunter Zuordnung per Kopfzeilen und per
+Vorgangsnummer (nur Beteiligte), Wiederöffnen der Freigabe, Entwurf als Antwort auf die neueste
+E-Mail und – im REAL-Modus mit Test-Sprachmodell – der Gesprächstext im Prompt ohne eigene Antwort;
+ein Playwright-Test vom Eingang über den Entwurf im Postfach bis zur zugeordneten Antwort des Kunden.
 
 ## KI-Anbieter
 

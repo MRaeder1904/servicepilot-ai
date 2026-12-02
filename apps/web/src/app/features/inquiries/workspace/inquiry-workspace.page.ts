@@ -76,6 +76,11 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
   protected readonly labels = { citation: CITATION_STATUS_LABELS, audit: AUDIT_ACTION_LABELS, change: CHANGE_TYPE_LABELS };
   protected readonly errorTitle = errorTitle;
   protected readonly ref = formatReference;
+  /** "Name <address>" of an e-mail participant. */
+  protected address(name: string | null, address: string | null): string {
+    if (!address) return name ?? 'unbekannt';
+    return name ? `${name} <${address}>` : `<${address}>`;
+  }
 
   protected readonly isWide = toSignal(
     inject(BreakpointObserver).observe('(min-width: 1280px)').pipe(map((s) => s.matches)),
@@ -277,7 +282,7 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
     if (!d || !mail || d.status !== 'APPROVED') return;
     const ok = await confirmAction(this.dialog, {
       title: 'Als Entwurf ins Postfach legen?',
-      message: `Die freigegebene Fassung (Revision ${d.approvedRevision}) wird als Antwort an ${mail.replyToAddress ?? mail.fromAddress} im Entwurfsordner des Postfachs gespeichert.\n\nEs wird nichts versendet: Prüfen und senden Sie die Antwort in Ihrem E-Mail-Programm.`,
+      message: `Die freigegebene Fassung (Revision ${d.approvedRevision}) wird als Antwort an ${mail.replyTo?.address ?? 'den Absender'} im Entwurfsordner des Postfachs gespeichert.\n\nEs wird nichts versendet: Prüfen und senden Sie die Antwort in Ihrem E-Mail-Programm.`,
       confirmLabel: 'Entwurf ablegen',
     });
     if (!ok) return;

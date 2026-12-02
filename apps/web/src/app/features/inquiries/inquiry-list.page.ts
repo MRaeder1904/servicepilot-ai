@@ -129,13 +129,21 @@ type ListState = { loading: true } | { loading: false; page: Page<InquiryListIte
                 </ng-container>
                 <ng-container matColumnDef="status">
                   <th mat-header-cell *matHeaderCellDef>Status</th>
-                  <td mat-cell *matCellDef="let row"><app-inquiry-status [status]="row.status" /></td>
+                  <td mat-cell *matCellDef="let row">
+                    <app-inquiry-status [status]="row.status" />
+                    @if (row.newMessage) {
+                      <div><span class="chip warning new-message"><mat-icon aria-hidden="true">mark_email_unread</mat-icon> Neue Nachricht</span></div>
+                    }
+                  </td>
                 </ng-container>
                 <ng-container matColumnDef="created">
                   <th mat-header-cell *matHeaderCellDef>Eingang</th>
                   <td mat-cell *matCellDef="let row">
                     {{ row.createdAt | date: 'dd.MM.yyyy, HH:mm' }}
                     <div class="muted small">{{ row.createdByName ?? 'aus dem Postfach' }}</div>
+                    @if (row.lastFollowUpAt) {
+                      <div class="muted small">Letzte Nachricht {{ row.lastFollowUpAt | date: 'dd.MM.yyyy, HH:mm' }}</div>
+                    }
                   </td>
                 </ng-container>
                 <tr mat-header-row *matHeaderRowDef="columns"></tr>
@@ -218,7 +226,8 @@ export class InquiryListPage {
       .subscribe({
         next: (summary) => {
           this.notify.success(mailFetchMessage(summary));
-          if (summary.imported > 0) this.reload.update((n) => n + 1);
+          // New inquiries and answers to existing ones (status, order and marker change).
+          if (summary.imported > 0 || summary.followUps > 0) this.reload.update((n) => n + 1);
         },
         error: (err) => this.notify.error(err),
       });

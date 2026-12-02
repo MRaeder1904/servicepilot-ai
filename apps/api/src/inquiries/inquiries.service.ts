@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, count, desc, eq, ilike, or, SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, ilike, or, sql, SQL } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service.js';
 import { AuthUser } from '../auth/auth.types.js';
 import { notFound } from '../common/errors.js';
@@ -7,7 +7,7 @@ import { Page } from '../common/validation.js';
 import { DB, type Database } from '../database/database.module.js';
 import { analysisRuns, evalCases, inquiries, users } from '../database/schema.js';
 import { DatasetService } from '../evaluation/dataset.service.js';
-import { loadMailInfo } from '../mail/mail-info.js';
+import { hasUnanalysedFollowUp, loadMailInfo } from '../mail/mail-info.js';
 import { AnalysisRunsService } from './analysis-runs.service.js';
 import { DraftsService } from './drafts.service.js';
 import { CreateInquiryDto, ListInquiriesQuery } from './inquiries.schemas.js';
@@ -47,6 +47,7 @@ export class InquiriesService {
         answerability: analysisRuns.answerability,
         status: analysisRuns.status,
         mode: analysisRuns.mode,
+        createdAt: analysisRuns.createdAt,
       })
       .from(analysisRuns)
       .orderBy(analysisRuns.inquiryId, desc(analysisRuns.createdAt))
@@ -65,6 +66,9 @@ export class InquiriesService {
           source: inquiries.source,
           createdAt: inquiries.createdAt,
           updatedAt: inquiries.updatedAt,
+          lastFollowUpAt: inquiries.lastFollowUpAt,
+          /** A follow-up e-mail arrived after the latest analysis (or none was run yet). */
+          newMessage: sql<boolean>`(${inquiries.lastFollowUpAt} is not null and (${latest.createdAt} is null or ${inquiries.lastFollowUpAt} > ${latest.createdAt}))`,
           createdByName: users.displayName,
           latestCategory: latest.category,
           latestAnswerability: latest.answerability,
@@ -75,7 +79,8 @@ export class InquiriesService {
         .leftJoin(users, eq(users.id, inquiries.createdBy))
         .leftJoin(latest, eq(latest.inquiryId, inquiries.id))
         .where(where)
-        .orderBy(desc(inquiries.createdAt))
+        // Latest activity first: a new e-mail of the customer brings an older inquiry back to the top.
+        .orderBy(desc(sql`coalesce(${inquiries.lastFollowUpAt}, ${inquiries.createdAt})`), desc(inquiries.createdAt))
         .limit(query.pageSize)
         .offset((query.page - 1) * query.pageSize),
       this.db.select({ value: count() }).from(inquiries).where(where),
@@ -92,17 +97,20 @@ export class InquiriesService {
       .where(eq(inquiries.id, id));
     if (!row) throw notFound('Anfrage nicht gefunden.');
     const latestId = await this.runs.latestId(id);
-    const [draft, analyses, approvalList, latestAnalysis, email] = await Promise.all([
+    const [draft, analyses, approvalList, latestAnalysis, email, newMessage] = await Promise.all([
       this.drafts.get(id),
       this.runs.listForInquiry(id),
       this.drafts.approvals(id),
       latestId ? this.runs.getView(latestId, user.id) : Promise.resolve(null),
       row.inquiry.source === 'EMAIL' ? loadMailInfo(this.db, id) : Promise.resolve(null),
+      hasUnanalysedFollowUp(this.db, id),
     ]);
     return {
       inquiry: { ...row.inquiry, createdByName: row.createdByName },
-      /** E-mail origin and draft state in the mailbox; null for inquiries entered in the form. */
+      /** E-mail conversation (received e-mails and stored reply drafts); null for inquiries entered in the form. */
       email,
+      /** A follow-up e-mail arrived after the latest analysis – analyse again to consider it. */
+      newMessage,
       draft,
       latestAnalysis,
       analyses,

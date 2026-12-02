@@ -57,6 +57,7 @@ export const CITATION_STATUS_LABELS: Record<CitationStatus, string> = {
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'inquiry.created': 'Anfrage erfasst',
   'inquiry.imported': 'Aus dem Postfach übernommen',
+  'inquiry.follow_up_received': 'Neue E-Mail des Kunden im Verlauf',
   'mail.draft_saved': 'Als Entwurf ins Postfach gelegt',
   'analysis.completed': 'Analyse abgeschlossen',
   'analysis.failed': 'Analyse fehlgeschlagen',
@@ -100,13 +101,21 @@ export const MAIL_SKIP_LABELS: Record<MailSkipReason, string> = {
 /** One-line result of a mailbox fetch for the notification. */
 export function mailFetchMessage(s: MailFetchSummary): string {
   const parts = [
-    s.imported === 0 ? 'Keine neuen E-Mails.' : s.imported === 1 ? '1 E-Mail als Anfrage übernommen.' : `${s.imported} E-Mails als Anfragen übernommen.`,
+    s.imported === 0 && s.followUps === 0
+      ? 'Keine neuen E-Mails.'
+      : s.imported === 0
+        ? ''
+        : s.imported === 1
+          ? '1 E-Mail als Anfrage übernommen.'
+          : `${s.imported} E-Mails als Anfragen übernommen.`,
   ];
+  if (s.followUps === 1) parts.push(`1 Antwort der Anfrage ${formatReference(s.followUpInquiries[0]!.referenceNumber)} zugeordnet.`);
+  else if (s.followUps > 1) parts.push(`${s.followUps} Antworten bestehenden Anfragen zugeordnet.`);
   const skipped = (Object.entries(s.skipped) as [MailSkipReason, number][]).filter(([, n]) => n > 0);
   if (skipped.length) parts.push(`Übersprungen: ${skipped.map(([r, n]) => `${n} ${MAIL_SKIP_LABELS[r]}`).join(', ')}.`);
   if (s.tooLarge) parts.push(`${s.tooLarge} zu große E-Mail(s) bitte im Postfach bearbeiten.`);
   if (s.moreAvailable) parts.push('Weitere ungelesene E-Mails – bitte erneut abrufen.');
-  return parts.join(' ');
+  return parts.filter(Boolean).join(' ');
 }
 
 export function errorTitle(code: string | null | undefined): string {
