@@ -78,7 +78,10 @@ export const inquiryCategory = pgEnum('inquiry_category', [
   'OTHER',
 ]);
 export const answerability = pgEnum('answerability', ['SUFFICIENT', 'PARTIAL', 'INSUFFICIENT']);
-export const inquiryStatus = pgEnum('inquiry_status', ['NEW', 'IN_REVIEW', 'APPROVED']);
+/** DONE = closed by a person (answered or no answer needed); a new e-mail of the customer reopens it. */
+export const inquiryStatus = pgEnum('inquiry_status', ['NEW', 'IN_REVIEW', 'APPROVED', 'DONE']);
+/** How a DONE inquiry was closed. */
+export const inquiryResolution = pgEnum('inquiry_resolution', ['ANSWERED', 'NO_ANSWER']);
 export const inquirySource = pgEnum('inquiry_source', ['MANUAL', 'EMAIL']);
 /** IN = received e-mail, OUT = reply draft stored in the mailbox (never sent by the app). */
 export const mailDirection = pgEnum('mail_direction', ['IN', 'OUT']);
@@ -275,6 +278,11 @@ export const inquiries = pgTable(
     createdBy: uuid('created_by').references(() => users.id),
     /** Time of the latest follow-up e-mail of the customer (null = none). Puts the inquiry back on top of the list. */
     lastFollowUpAt: timestamp('last_follow_up_at', { withTimezone: true }),
+    /** Set while the inquiry is DONE (cleared again when it is reopened). */
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    closedBy: uuid('closed_by').references(() => users.id),
+    resolution: inquiryResolution('resolution'),
+    closeNote: text('close_note'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     ...timestamps,
   },

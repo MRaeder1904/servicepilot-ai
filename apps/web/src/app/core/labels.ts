@@ -2,6 +2,7 @@ import {
   Answerability,
   Category,
   CitationStatus,
+  InquiryResolution,
   InquiryStatus,
   KnowledgeCategory,
   MailFetchSummary,
@@ -27,6 +28,12 @@ export const INQUIRY_STATUS_LABELS: Record<InquiryStatus, string> = {
   NEW: 'Neu',
   IN_REVIEW: 'In Prüfung',
   APPROVED: 'Freigegeben',
+  DONE: 'Erledigt',
+};
+
+export const RESOLUTION_LABELS: Record<InquiryResolution, string> = {
+  ANSWERED: 'Beantwortet',
+  NO_ANSWER: 'Ohne Antwort erledigt',
 };
 
 export const VERSION_STATUS_LABELS: Record<VersionStatus, string> = {
@@ -58,6 +65,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'inquiry.created': 'Anfrage erfasst',
   'inquiry.imported': 'Aus dem Postfach übernommen',
   'inquiry.follow_up_received': 'Neue E-Mail des Kunden im Verlauf',
+  'inquiry.closed': 'Als erledigt markiert',
+  'inquiry.reopened': 'Anfrage wieder geöffnet',
   'mail.draft_saved': 'Als Entwurf ins Postfach gelegt',
   'analysis.completed': 'Analyse abgeschlossen',
   'analysis.failed': 'Analyse fehlgeschlagen',

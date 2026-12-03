@@ -21,10 +21,18 @@ export const createInquirySchema = z.object({
 export type CreateInquiryDto = z.infer<typeof createInquirySchema>;
 
 export const listInquiriesQuery = paginationQuery.extend({
-  status: z.enum(['NEW', 'IN_REVIEW', 'APPROVED']).optional(),
+  /** OPEN = everything except DONE (default view of the list). */
+  status: z.enum(['OPEN', 'NEW', 'IN_REVIEW', 'APPROVED', 'DONE']).optional(),
   search: z.string().trim().max(100).optional(),
 });
 export type ListInquiriesQuery = z.infer<typeof listInquiriesQuery>;
+
+export const closeInquirySchema = z.object({
+  /** ANSWERED: a reply was approved (and sent by a person); NO_ANSWER: nothing to answer (e.g. thanks, advertising). */
+  resolution: z.enum(['ANSWERED', 'NO_ANSWER']),
+  note: optionalText(500),
+});
+export type CloseInquiryDto = z.infer<typeof closeInquirySchema>;
 
 const expectedRevision = z.number().int().min(1);
 

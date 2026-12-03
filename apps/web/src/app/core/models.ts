@@ -4,7 +4,9 @@ export type Role = 'SUPPORT' | 'ADMIN';
 export type AiMode = 'DEMO' | 'REAL';
 export type Category = 'DAMAGE_REPORT' | 'APPOINTMENT' | 'DOCUMENT_REQUEST' | 'GENERAL_SERVICE' | 'OTHER';
 export type Answerability = 'SUFFICIENT' | 'PARTIAL' | 'INSUFFICIENT';
-export type InquiryStatus = 'NEW' | 'IN_REVIEW' | 'APPROVED';
+export type InquiryStatus = 'NEW' | 'IN_REVIEW' | 'APPROVED' | 'DONE';
+/** How a DONE inquiry was closed. */
+export type InquiryResolution = 'ANSWERED' | 'NO_ANSWER';
 export type InquirySource = 'MANUAL' | 'EMAIL';
 export type RunStatus = 'RUNNING' | 'SUCCEEDED' | 'FAILED';
 export type DraftStatus = 'DRAFT' | 'APPROVED';
@@ -63,6 +65,8 @@ export interface InquiryListItem {
   latestAnalysisStatus: RunStatus | null;
   latestAnalysisMode: AiMode | null;
   lastFollowUpAt: string | null;
+  resolution: InquiryResolution | null;
+  closedAt: string | null;
   /** A follow-up e-mail arrived after the latest analysis. */
   newMessage: boolean;
 }
@@ -82,6 +86,11 @@ export interface Inquiry {
   updatedAt: string;
   /** Latest follow-up e-mail of the customer (null = none). */
   lastFollowUpAt: string | null;
+  /** Set while the inquiry is DONE. */
+  closedAt: string | null;
+  closedByName: string | null;
+  resolution: InquiryResolution | null;
+  closeNote: string | null;
   createdByName: string | null;
 }
 
@@ -275,6 +284,8 @@ export interface InquiryDetail {
   email: MailThread | null;
   /** A follow-up e-mail arrived after the latest analysis – analyse again to consider it. */
   newMessage: boolean;
+  /** Closing as ANSWERED needs an approved reply. */
+  canCloseAsAnswered: boolean;
   draft: Draft | null;
   latestAnalysis: Analysis | null;
   analyses: AnalysisListItem[];

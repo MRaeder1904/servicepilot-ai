@@ -293,7 +293,8 @@ export class MailImportService {
   /**
    * Attaches an answer of the customer to the conversation. An approved reply is set back to
    * "in review": it answered the previous state of the conversation, and the new message needs a
-   * decision by a person (the approval record itself stays unchanged in the history).
+   * decision by a person (the approval record itself stays unchanged in the history). A DONE
+   * inquiry is reopened the same way (without reply draft: NEW).
    */
   private attachFollowUp(inquiryId: string, mail: IncomingMail, folder: string, actor: AuthUser | null): Promise<InquiryRef> {
     return this.db.transaction(async (tx) => {
@@ -304,26 +305,36 @@ export class MailImportService {
         .for('update');
       await tx.insert(mailMessages).values(this.incomingRow(inquiryId, mail, folder));
       const now = new Date();
-      const reopened = inquiry!.status === 'APPROVED';
+      const previousStatus = inquiry!.status;
+      const reopened = previousStatus === 'APPROVED' || previousStatus === 'DONE';
+      let status: 'NEW' | 'IN_REVIEW' | null = null;
+      if (reopened) {
+        const reset = await tx
+          .update(replyDrafts)
+          .set({ status: 'DRAFT', updatedAt: now })
+          .where(and(eq(replyDrafts.inquiryId, inquiryId), eq(replyDrafts.status, 'APPROVED')))
+          .returning({ id: replyDrafts.id });
+        const [draft] = reset.length > 0 ? reset : await tx.select({ id: replyDrafts.id }).from(replyDrafts).where(eq(replyDrafts.inquiryId, inquiryId));
+        status = draft ? 'IN_REVIEW' : 'NEW';
+      }
       await tx
         .update(inquiries)
         // Database time: it is compared with the start of analyses and the creation of inquiries,
         // which are also set by the database (the API clock may differ from it).
-        .set({ lastFollowUpAt: sql`now()`, updatedAt: now, ...(reopened ? { status: 'IN_REVIEW' as const } : {}) })
+        .set({
+          lastFollowUpAt: sql`now()`,
+          updatedAt: now,
+          ...(status ? { status } : {}),
+          ...(previousStatus === 'DONE' ? { closedAt: null, closedBy: null, resolution: null, closeNote: null } : {}),
+        })
         .where(eq(inquiries.id, inquiryId));
-      if (reopened) {
-        await tx
-          .update(replyDrafts)
-          .set({ status: 'DRAFT', updatedAt: now })
-          .where(and(eq(replyDrafts.inquiryId, inquiryId), eq(replyDrafts.status, 'APPROVED')));
-      }
       await this.audit.record(
         {
           actorId: actor?.id ?? null,
           action: 'inquiry.follow_up_received',
           entityType: 'inquiry',
           entityId: inquiryId,
-          details: { attachments: mail.attachmentCount, truncated: mail.truncated, reopened },
+          details: { attachments: mail.attachmentCount, truncated: mail.truncated, reopened, previousStatus },
         },
         tx,
       );

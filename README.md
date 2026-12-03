@@ -32,7 +32,8 @@ E-Mail-Domains (`.example`, `.test`) sind fiktiv.
 - **Austauschbarer KI-Anbieter:** Google Gemini (Standard, live geprüft) oder OpenAI per
   Umgebungsvariable, dazu ein Demomodus ohne Schlüssel – ohne stillen Rückfall bei Fehlern.
 - **Der Mensch entscheidet:** Mitarbeitende bearbeiten, vergleichen und geben Entwürfe frei; es
-  gibt keinen automatischen Versand.
+  gibt keinen automatischen Versand. Abgeschlossen wird ebenfalls von Hand: *Als erledigt markieren*
+  – beantwortet oder ohne Antwort; die Liste zeigt standardmäßig nur offene Anfragen.
 - **Postfach-Anbindung (optional):** Ungelesene E-Mails aus einem IMAP-Postfach werden zu Anfragen;
   die freigegebene Antwort landet als **Entwurf** im Postfach. Gesendet wird sie dort von Menschen,
   nicht von ServicePilot. Antwortet der Kunde, landet seine E-Mail im **Verlauf derselben Anfrage**.
@@ -93,6 +94,7 @@ geprüft (globaler Rollen-Guard); die Frontend-Routenwächter dienen nur der Bed
 | **Analyse** | Kategorie (5 Klassen), Zusammenfassung, fehlende Angaben, Retrieval passender Abschnitte, Antwortentwurf, Antwortbarkeit (ausreichend/teilweise/unzureichend), Widersprüche, Hinweise auf eingebettete Anweisungen |
 | **Quellen** | Jede Aussage verweist auf einen Abschnitt; das Backend prüft ID, Kontextzugehörigkeit und wörtliches Zitat und ergänzt Titel, Version, Fundstelle (Seite bzw. Zeilen) und Download-Pfad |
 | **Prüfung & Freigabe** | Entwurf bearbeiten, speichern (Revisionsprüfung, 409 bei Konflikten), Original vs. bearbeitete Fassung vergleichen, freigeben (unveränderbare Kopie mit Zeitpunkt und Benutzer), Verlauf |
+| **Abschluss** | *Als erledigt markieren* – „Beantwortet“ (erst nach einer Freigabe) oder „Ohne Antwort erledigt“ (Dank, Werbung, Fehlläufer), optional mit Notiz; danach schreibgeschützt, *Wieder öffnen* jederzeit. Die Liste zeigt standardmäßig „Offen“ (Filter „Erledigt“ und „Alle“); schreibt der Kunde erneut, öffnet sich die Anfrage von selbst |
 | **Wissensbasis** | PDF (mit Textebene), TXT, Markdown bis 10 MB; Typ- und Inhaltsprüfung; Extraktion, Chunking, (REAL) Embeddings; Status & Fehler; Retry; neue Versionen; Archivieren |
 | **Auswertung** | Versionierter Datensatz (20 DEV / 13 TEST), automatische Kennzahlen, manuelle Bewertung (1–5), DEMO- und REAL-Läufe strikt getrennt |
 | **Einstellungen** | Modus, Modelle, Embedding-Raum inkl. Abdeckung, Retrieval-/Chunking-Parameter, Preise, Sicherheit, Postfach (inkl. letztem Abruf und Fehler) |
@@ -406,11 +408,16 @@ Sendebefehl. Standardmäßig ist die Anbindung aus (`MAIL_ENABLED=false`).
    Kopfzeilen des Entwurfs übernimmt) oder über die Vorgangsnummer im Betreff.
    Die Anfrage rückt in der Liste nach oben und trägt „Neue Nachricht“, bis sie erneut analysiert
    wurde; der Arbeitsbereich zeigt den E-Mail-Verlauf (Antworten des Kunden und abgelegte Entwürfe).
-   War die Antwort schon freigegeben, ist sie wieder „In Prüfung“ und muss erneut freigegeben werden
-   (der Freigabeeintrag bleibt in der Historie). Die nächste Analyse liest **alle E-Mails des
+   War die Antwort schon freigegeben oder die Anfrage erledigt, ist sie wieder „In Prüfung“ und muss
+   erneut freigegeben werden (Freigabe und Abschluss bleiben in der Historie). Die nächste Analyse liest **alle E-Mails des
    Kunden** – die erste unverändert, jede weitere mit Datumszeile; eigene Entwürfe gehören nicht dazu,
    damit die Antwort nicht als Beleg für sich selbst dient. Bei sehr langen Verläufen (über 20 000
    Zeichen) bleiben die erste und die neuesten E-Mails, dazwischen steht ein Auslassungshinweis.
+6. **Abschluss** – ist die Antwort im E-Mail-Programm gesendet, *Als erledigt markieren* (direkt im
+   Hinweis „Als Entwurf im Postfach“) ⇒ „Beantwortet“; die Anfrage verschwindet aus der Liste „Offen“.
+   Braucht eine Nachricht des Kunden keine Antwort (etwa ein Dank), lässt sie sich direkt als
+   erledigt markieren. ServicePilot erfährt nicht, ob tatsächlich gesendet wurde – das bestätigt der
+   Mensch mit dem Abschluss.
 
 **Ausprobieren mit dem lokalen Testpostfach** (GreenMail im Docker-Stack, nur IMAP, Inhalte nur im
 Arbeitsspeicher):
@@ -532,7 +539,9 @@ Revisionskonflikte, Freigabe-Schutz bei neuer Analyse, Persistenz über App-Neus
 Kostenschätzung nur mit konfigurierten Preisen; Postfach gegen ein echtes IMAP-Testpostfach:
 einmalige Übernahme, übersprungene automatische Antworten und Dubletten, Reply-To, HTML mit Anhang,
 Entwurf mit exaktem Freigabetext und `\Draft`-Kennzeichnung, Ablehnung ohne Freigabe bzw. bei
-veralteter Revision, falsches Passwort und nicht erreichbarer Server.
+veralteter Revision, falsches Passwort und nicht erreichbarer Server; Abschluss als erledigt
+(„beantwortet“ nur nach Freigabe), Schreibschutz und Wiederöffnen, Wiederöffnen durch eine Antwort
+des Kunden.
 
 **Evaluation – was gemessen wird:**
 
@@ -642,7 +651,7 @@ Einordnung REAL:
 - **PDF:** nur Textebene, keine OCR; Tabellen/Mehrspalten-Layouts werden nicht rekonstruiert;
   Absätze werden heuristisch aus Zeilen zusammengesetzt.
 - **Umfang:** ein Mandant, keine Benutzerverwaltung in der Oberfläche (Benutzer per Seed bzw. DB),
-  kein E-Mail-Versand (bewusst), Analysen laufen synchron im Request (bei REAL bis zu
+  kein E-Mail-Versand (bewusst – ob eine Antwort gesendet wurde, bestätigt der Mensch mit *Als erledigt markieren*), Analysen laufen synchron im Request (bei REAL bis zu
   `AI_TIMEOUT_MS` × Versuche).
 - **Postfach:** Geprüft nur gegen das lokale Testpostfach (GreenMail), nicht gegen einen echten
   Mailanbieter. Nur Anmeldung per Passwort, kein OAuth2 (damit kein Microsoft 365). Ein Postfach für
@@ -701,18 +710,22 @@ Einordnung REAL:
 4. Entwurf ergänzen ⇒ „Ungespeicherte Änderungen“, **Strg+S**, *Vergleich* zeigt die Änderung.
 5. **Freigeben** ⇒ Revision, Zeitpunkt, Name; „Erneut analysieren“ ⇒ Hinweis „Neue Analyse
    verfügbar“, die Freigabe bleibt unangetastet.
-6. Demo-Anfrage mit **Prompt-Injection** (z. B. „Frage zur Biotonne“) analysieren ⇒ Hinweis
+6. **Als erledigt markieren** ⇒ „Beantwortet“ (nach der Freigabe möglich), optional mit Notiz; die
+   Anfrage ist schreibgeschützt und verschwindet aus der Liste „Offen“ (Filter „Erledigt“ zeigt sie,
+   *Wieder öffnen* holt sie zurück).
+7. Demo-Anfrage mit **Prompt-Injection** (z. B. „Frage zur Biotonne“) analysieren ⇒ Hinweis
    „Eingebettete Anweisungen erkannt – nicht befolgt“.
-7. Als *Admin*: **Wissensbasis** (Status, Versionen), **Auswertung** (TEST-Lauf mit getrennten
+8. Als *Admin*: **Wissensbasis** (Status, Versionen), **Auswertung** (TEST-Lauf mit getrennten
    DEMO-/REAL-Reitern, „nicht verfügbar“ statt erfundener Kosten), **Einstellungen** (Modus,
    Embedding-Raum).
 
 Optional mit Testpostfach (siehe [E-Mail-Postfach anbinden](#e-mail-postfach-anbinden-optional)):
 `npm run mail:demo`, *Postfach abrufen*, die Kontaktformular-Anfrage analysieren und freigeben, dann
 *Als Entwurf ins Postfach legen* – die Antwort geht an die Reply-To-Adresse und wird nicht gesendet.
-Mit `npm run mail:demo -- --antwort` und erneutem Abruf antwortet die Kundin: Ihre E-Mail erscheint
-im Verlauf derselben Anfrage, die Freigabe ist zurückgesetzt, „Neue Nachricht“ fordert eine neue
-Analyse an.
+*Als erledigt markieren* ⇒ „Beantwortet“, die Anfrage verschwindet aus „Offen“. Mit
+`npm run mail:demo -- --antwort` und erneutem Abruf antwortet die Kundin: Die Anfrage ist wieder
+offen, ihre E-Mail erscheint im Verlauf, die Freigabe ist zurückgesetzt, „Neue Nachricht“ fordert
+eine neue Analyse an.
 
 Gesprächsstoff: Warum formale Zitatprüfung ≠ Korrektheit, warum kein Demo-Rückfall im REAL-Modus,
 warum TEST-Fälle zurückgehalten werden.

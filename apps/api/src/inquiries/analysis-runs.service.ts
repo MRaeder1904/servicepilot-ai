@@ -20,6 +20,7 @@ import {
 import { fileDownloadPath, formatLocation } from '../documents/documents.service.js';
 import { conversationText } from '../mail/mail-message.js';
 import { FeedbackDto } from './inquiries.schemas.js';
+import { INQUIRY_DONE_MESSAGE } from './inquiry-state.js';
 
 @Injectable()
 export class AnalysisRunsService {
@@ -54,6 +55,7 @@ export class AnalysisRunsService {
   async run(inquiryId: string, user: AuthUser) {
     const [inquiry] = await this.db.select().from(inquiries).where(eq(inquiries.id, inquiryId));
     if (!inquiry) throw notFound('Anfrage nicht gefunden.');
+    if (inquiry.status === 'DONE') throw conflict('INQUIRY_DONE', INQUIRY_DONE_MESSAGE);
 
     const [running] = await this.db
       .select({ id: analysisRuns.id })

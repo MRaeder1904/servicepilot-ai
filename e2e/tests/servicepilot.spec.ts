@@ -153,3 +153,49 @@ test('9 · Admin-Funktionen sind für SUPPORT auch per direktem API-Aufruf gespe
   await page.goto('/einstellungen');
   await expect(page).toHaveURL(/\/anfragen$/);
 });
+
+test('11 · Anfrage ohne Antwort als erledigt markieren und wieder öffnen', async ({ page }) => {
+  await login(page, SUPPORT);
+  const subject = unique('E2E Werbung');
+  await createInquiry(page, subject, 'Sonderangebot: neue Heizkörper zum halben Preis, nur diese Woche!');
+  await expect(page.getByLabel('Antwortentwurf bearbeiten')).toBeVisible();
+
+  // Close: "answered" needs an approval, so only "no answer needed" is possible here.
+  await page.getByRole('button', { name: 'Als erledigt markieren' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('radio', { name: /Beantwortet/ })).toBeDisabled();
+  await expect(dialog.getByRole('radio', { name: /Ohne Antwort erledigt/ })).toBeChecked();
+  await expect(dialog).toContainText('Es wird nichts versendet');
+  await dialog.getByLabel('Notiz (optional)').fill('Werbung, keine Antwort nötig');
+  await dialog.getByRole('button', { name: 'Als erledigt markieren' }).click();
+
+  const done = page.getByRole('status').filter({ hasText: 'Erledigt – Ohne Antwort erledigt' });
+  await expect(done).toContainText('von Demo-Support');
+  await expect(done).toContainText('Werbung, keine Antwort nötig');
+  await expect(page.locator('app-inquiry-status')).toContainText('Erledigt');
+  // Read-only while done: no editor, no new analysis, no saving.
+  await expect(page.getByLabel('Entwurf (schreibgeschützt)')).toBeVisible();
+  await expect(page.getByLabel('Antwortentwurf bearbeiten')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Erneut analysieren' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Speichern' })).toHaveCount(0);
+
+  // The list shows open inquiries by default; the done one is under "Erledigt".
+  await page.getByRole('link', { name: 'Alle Anfragen' }).click();
+  await expect(page.getByRole('radio', { name: 'Offen' })).toBeChecked();
+  await page.getByLabel('Suchen').fill(subject);
+  await expect(page.getByText('Keine Treffer', { exact: true })).toBeVisible();
+  await page.getByRole('radio', { name: 'Erledigt' }).click();
+  const row = page.getByRole('row').filter({ hasText: subject });
+  await expect(row).toContainText('Ohne Antwort erledigt');
+  await row.getByRole('link', { name: subject }).click();
+
+  // Reopen: editing works again, the history records both steps.
+  await page.getByRole('button', { name: 'Wieder öffnen' }).click();
+  await expect(page.getByText('Anfrage wieder geöffnet.')).toBeVisible();
+  await expect(page.locator('app-inquiry-status')).toContainText('In Prüfung');
+  await expect(page.getByLabel('Antwortentwurf bearbeiten')).toBeVisible();
+  await page.getByRole('button', { name: /Verlauf, Revisionen und Freigaben/ }).click();
+  const events = page.locator('ul.events');
+  await expect(events).toContainText('Als erledigt markiert');
+  await expect(events).toContainText('Anfrage wieder geöffnet');
+});

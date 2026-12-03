@@ -14,6 +14,7 @@ import {
   HistoryEvent,
   Inquiry,
   InquiryDetail,
+  InquiryResolution,
   MailThread,
   InquiryListItem,
   InquirySample,
@@ -64,6 +65,13 @@ export class ApiService {
   }
   inquiry(id: string): Observable<InquiryDetail> {
     return this.http.get<InquiryDetail>(`/api/inquiries/${id}`);
+  }
+  /** Marks the inquiry as done (nothing is sent). */
+  closeInquiry(id: string, resolution: InquiryResolution, note: string | null): Observable<InquiryDetail> {
+    return this.http.post<InquiryDetail>(`/api/inquiries/${id}/close`, { resolution, note });
+  }
+  reopenInquiry(id: string): Observable<InquiryDetail> {
+    return this.http.post<InquiryDetail>(`/api/inquiries/${id}/reopen`, {});
   }
   history(id: string): Observable<HistoryEvent[]> {
     return this.http.get<HistoryEvent[]>(`/api/inquiries/${id}/history`);

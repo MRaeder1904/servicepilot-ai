@@ -15,9 +15,9 @@ import { catchError, combineLatest, debounceTime, distinctUntilChanged, finalize
 import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { toApiError } from '../../core/http';
-import { formatReference, mailFetchMessage } from '../../core/labels';
+import { formatReference, mailFetchMessage, RESOLUTION_LABELS } from '../../core/labels';
 import { NotifyService } from '../../core/notify.service';
-import { InquiryListItem, InquiryStatus, Page } from '../../core/models';
+import { InquiryListItem, InquiryResolution, InquiryStatus, Page } from '../../core/models';
 import { germanPaginatorIntl } from '../../shared/paginator-intl';
 import { AnswerabilityChip, CategoryChip, EmptyStateComponent, InquiryStatusChip } from '../../shared/ui';
 
@@ -68,10 +68,12 @@ type ListState = { loading: true } | { loading: false; page: Page<InquiryListIte
             <input matInput [formControl]="search" placeholder="Betreff oder Nachricht" />
           </mat-form-field>
           <mat-button-toggle-group [value]="status()" (change)="setStatus($event.value)" aria-label="Status filtern" hideSingleSelectionIndicator>
-            <mat-button-toggle value="">Alle</mat-button-toggle>
+            <mat-button-toggle value="OPEN">Offen</mat-button-toggle>
             <mat-button-toggle value="NEW">Neu</mat-button-toggle>
             <mat-button-toggle value="IN_REVIEW">In Prüfung</mat-button-toggle>
             <mat-button-toggle value="APPROVED">Freigegeben</mat-button-toggle>
+            <mat-button-toggle value="DONE">Erledigt</mat-button-toggle>
+            <mat-button-toggle value="">Alle</mat-button-toggle>
           </mat-button-toggle-group>
         </div>
 
@@ -84,8 +86,14 @@ type ListState = { loading: true } | { loading: false; page: Page<InquiryListIte
         }
         @if (!s.loading && 'page' in s) {
           @if (s.page.total === 0) {
-            @if (isFiltered()) {
+            @if (status() === 'DONE' && !hasSearch()) {
+              <app-empty-state icon="done_all" title="Noch nichts erledigt" text="Als erledigt markierte Anfragen erscheinen hier – mit Art des Abschlusses und Datum." />
+            } @else if (isFiltered()) {
               <app-empty-state icon="search_off" title="Keine Treffer" text="Für diese Filter gibt es keine Anfragen." />
+            } @else if (status() === 'OPEN') {
+              <app-empty-state icon="task_alt" title="Keine offenen Anfragen" text="Alle Anfragen sind erledigt – oder es wurde noch keine erfasst.">
+                <a mat-flat-button routerLink="/anfragen/neu"><mat-icon>add</mat-icon> Anfrage erfassen</a>
+              </app-empty-state>
             } @else {
               <app-empty-state icon="inbox" title="Noch keine Anfragen" text="Erfassen Sie die erste Kundenanfrage oder wählen Sie eine vorbereitete Demo-Anfrage aus.">
                 <a mat-flat-button routerLink="/anfragen/neu"><mat-icon>add</mat-icon> Erste Anfrage erfassen</a>
@@ -131,6 +139,9 @@ type ListState = { loading: true } | { loading: false; page: Page<InquiryListIte
                   <th mat-header-cell *matHeaderCellDef>Status</th>
                   <td mat-cell *matCellDef="let row">
                     <app-inquiry-status [status]="row.status" />
+                    @if (row.status === 'DONE' && row.resolution) {
+                      <div class="muted small">{{ resolutionLabel(row.resolution) }}{{ row.closedAt ? ' · ' + (row.closedAt | date: 'dd.MM.yyyy') : '' }}</div>
+                    }
                     @if (row.newMessage) {
                       <div><span class="chip warning new-message"><mat-icon aria-hidden="true">mark_email_unread</mat-icon> Neue Nachricht</span></div>
                     }
@@ -187,7 +198,8 @@ export class InquiryListPage {
 
   protected readonly columns = ['ref', 'subject', 'category', 'answerability', 'status', 'created'];
   protected readonly search = new FormControl('', { nonNullable: true });
-  protected readonly status = signal<InquiryStatus | ''>('');
+  /** Default: open inquiries only (everything except DONE). */
+  protected readonly status = signal<InquiryStatus | 'OPEN' | ''>('OPEN');
   protected readonly page = signal(1);
   protected readonly pageSize = signal(20);
   protected readonly ref = formatReference;
@@ -196,7 +208,8 @@ export class InquiryListPage {
     this.search.valueChanges.pipe(debounceTime(300), map((v) => v.trim()), distinctUntilChanged()),
     { initialValue: '' },
   );
-  protected readonly isFiltered = () => !!this.searchTerm() || !!this.status();
+  protected readonly hasSearch = () => !!this.searchTerm();
+  protected readonly isFiltered = () => this.hasSearch() || (!!this.status() && this.status() !== 'OPEN');
 
   protected readonly state = toSignal(
     combineLatest([
@@ -233,7 +246,7 @@ export class InquiryListPage {
       });
   }
 
-  protected setStatus(value: InquiryStatus | ''): void {
+  protected setStatus(value: InquiryStatus | 'OPEN' | ''): void {
     this.status.set(value);
     this.page.set(1);
   }
@@ -241,6 +254,10 @@ export class InquiryListPage {
   protected onPage(e: PageEvent): void {
     this.pageSize.set(e.pageSize);
     this.page.set(e.pageIndex + 1);
+  }
+
+  protected resolutionLabel(resolution: InquiryResolution | null): string {
+    return resolution ? RESOLUTION_LABELS[resolution] : '';
   }
 
   protected open(row: InquiryListItem): void {

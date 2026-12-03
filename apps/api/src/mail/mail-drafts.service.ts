@@ -2,10 +2,11 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq } from 'drizzle-orm';
 import { AuditService } from '../audit/audit.service.js';
 import type { AuthUser } from '../auth/auth.types.js';
-import { conflict, notFound } from '../common/errors.js';
+import { conflict } from '../common/errors.js';
 import { AppConfig } from '../config/app-config.js';
 import { DB, type Database } from '../database/database.module.js';
-import { approvals, inquiries, mailMessages, replyDrafts } from '../database/schema.js';
+import { approvals, mailMessages, replyDrafts } from '../database/schema.js';
+import { lockOpenInquiry } from '../inquiries/inquiry-state.js';
 import { loadMailInfo, type MailInfo } from './mail-info.js';
 import { buildReplyDraft, replyReferences, threadReplySubject } from './mail-message.js';
 import { MAILBOX, type MailboxClient } from './mailbox.js';
@@ -28,13 +29,8 @@ export class MailDraftsService {
   async saveDraft(inquiryId: string, expectedRevision: number, user: AuthUser): Promise<MailInfo> {
     this.imports.ensureEnabled();
     await this.db.transaction(async (tx) => {
-      // Row lock: two clicks at the same time must not create two drafts.
-      const [inquiry] = await tx
-        .select({ id: inquiries.id, source: inquiries.source, referenceNumber: inquiries.referenceNumber })
-        .from(inquiries)
-        .where(eq(inquiries.id, inquiryId))
-        .for('update');
-      if (!inquiry) throw notFound('Anfrage nicht gefunden.');
+      // Row lock: two clicks at the same time must not create two drafts. Not for DONE inquiries.
+      const inquiry = await lockOpenInquiry(tx, inquiryId);
       const [latestIncoming] = await tx
         .select()
         .from(mailMessages)

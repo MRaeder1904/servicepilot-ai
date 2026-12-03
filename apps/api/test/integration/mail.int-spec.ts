@@ -214,6 +214,11 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
   });
 
   it('assigns by reference number only within the conversation – strangers and new topics become new inquiries', async () => {
+    // The reply was sent from the e-mail program: the inquiry is closed as answered (read-only).
+    await support.post(`/api/inquiries/${inquiryId}/close`, { resolution: 'ANSWERED' }).expect(200);
+    const refused = await support.post(`/api/inquiries/${inquiryId}/mail-draft`, { expectedRevision: approvedRevision }).expect(409);
+    expect(refused.body.code).toBe('INQUIRY_DONE');
+
     const subject = `Noch eine Frage [ANF-${referenceNumber}]`;
     // Customer of the conversation, reference in the subject, but without thread headers -> attached.
     await appendToInbox(await compose({ from: 'juergen.mueller@example.org', subject, messageId: '<int-3@example.org>', text: 'Gilt das auch für Joghurtbecher?' }));
@@ -230,9 +235,18 @@ describe('Mailbox: e-mails become inquiries, approved replies become drafts (IMA
 
     const detail = (await support.get(`/api/inquiries/${inquiryId}`).expect(200)).body;
     expect(detail.email.messages.map((m: { body: string }) => m.body).at(-1)).toBe('Gilt das auch für Joghurtbecher?');
-    expect(detail.inquiry.status).toBe('IN_REVIEW');
+    // The customer wrote again: the done inquiry is open again, the approved reply back in editing.
+    expect(detail.inquiry).toMatchObject({ status: 'IN_REVIEW', closedAt: null, resolution: null });
     expect(detail.draft.status).toBe('DRAFT');
     expect(detail.newMessage).toBe(true);
+    const history = (await support.get(`/api/inquiries/${inquiryId}/history`).expect(200)).body;
+    expect(history[0]).toMatchObject({ action: 'inquiry.follow_up_received', details: { reopened: true, previousStatus: 'DONE' } });
+
+    // A message that needs no reply (e.g. thanks) can be closed directly – the hint disappears.
+    const closed = (await support.post(`/api/inquiries/${inquiryId}/close`, { resolution: 'ANSWERED', note: 'Nur Dank' }).expect(200)).body;
+    expect(closed).toMatchObject({ newMessage: false, inquiry: { status: 'DONE' } });
+    const done = (await support.get('/api/inquiries?status=DONE').expect(200)).body.items;
+    expect(done).toEqual([expect.objectContaining({ id: inquiryId, newMessage: false, resolution: 'ANSWERED' })]);
   });
 
   it('uses the Reply-To of contact forms and converts HTML with attachments to text', async () => {

@@ -228,6 +228,7 @@ a {
   &.warning { background: var(--sp-warning-bg); color: var(--sp-warning); }
   &.danger { background: var(--sp-danger-bg); color: var(--sp-danger); }
   &.demo { background: var(--sp-demo-bg); color: var(--sp-demo); border-color: #dccbf2; }
+  &.done { background: #e9edf2; color: #2f3b4a; border-color: #d3dae3; }
 }
 
 // Callouts ---------------------------------------------------------------------
@@ -255,6 +256,7 @@ a {
   &.warning { background: var(--sp-warning-bg); border-color: #f1dca6; color: #5c3b00; }
   &.danger { background: var(--sp-danger-bg); border-color: #f4c7c3; color: #7d1a14; }
   &.demo { background: var(--sp-demo-bg); border-color: #dccbf2; color: #4b2a74; }
+  &.done { background: #eef1f5; border-color: #d3dae3; color: #2f3b4a; }
 }
 
 // Tables ------------------------------------------------------------------------

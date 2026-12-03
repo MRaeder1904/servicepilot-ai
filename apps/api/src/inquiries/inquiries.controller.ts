@@ -9,6 +9,7 @@ import { AnalysisRunsService } from './analysis-runs.service.js';
 import { DraftsService } from './drafts.service.js';
 import {
   adoptAnalysisSchema,
+  closeInquirySchema,
   createInquirySchema,
   feedbackSchema,
   listInquiriesQuery,
@@ -51,6 +52,24 @@ export class InquiriesController {
   @ApiOperation({ summary: 'Anfrage mit Entwurf, letzter Analyse, Quellen und Freigaben.' })
   detail(@Param('id', { schema: uuidParam }) id: string, @CurrentUser() user: AuthUser) {
     return this.inquiries.detail(id, user);
+  }
+
+  @Post(':id/close')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Anfrage als erledigt markieren (beantwortet oder ohne Antwort). Es wird nichts versendet.' })
+  close(
+    @Param('id', { schema: uuidParam }) id: string,
+    @Body({ schema: closeInquirySchema }) body: z.infer<typeof closeInquirySchema>,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.inquiries.close(id, body, user);
+  }
+
+  @Post(':id/reopen')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Erledigte Anfrage wieder öffnen.' })
+  reopenInquiry(@Param('id', { schema: uuidParam }) id: string, @CurrentUser() user: AuthUser) {
+    return this.inquiries.reopen(id, user);
   }
 
   @Get(':id/history')

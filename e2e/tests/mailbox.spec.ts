@@ -144,6 +144,14 @@ test('10 · E-Mail aus dem Postfach übernehmen, Antwort als Entwurf ablegen, R�
     }
   });
 
+  // Sent from the mail program -> mark the inquiry as answered (ServicePilot itself sends nothing).
+  await page.getByRole('status').filter({ hasText: 'Als Entwurf im Postfach' }).getByRole('button', { name: 'Als erledigt markieren' }).click();
+  const closeDialog = page.getByRole('dialog');
+  await expect(closeDialog.getByRole('radio', { name: /Beantwortet/ })).toBeChecked();
+  await expect(closeDialog).toContainText('Schreibt der Kunde erneut, wird sie automatisch wieder geöffnet.');
+  await closeDialog.getByRole('button', { name: 'Als erledigt markieren' }).click();
+  await expect(page.getByText('Erledigt – Beantwortet', { exact: true })).toBeVisible();
+
   // The customer answers the (sent) reply: the answer joins the conversation of the same inquiry.
   const followUpId = `<${Date.now().toString(36)}.e2e-2@kunden.test>`;
   const followUpMarker = unique('Nachtrag-Marker');
@@ -165,9 +173,13 @@ test('10 · E-Mail aus dem Postfach übernehmen, Antwort als Entwurf ablegen, R�
   await withImap((c) => c.append('INBOX', Buffer.from(followUp, 'utf8'), []));
 
   await page.getByRole('link', { name: 'Alle Anfragen' }).click();
+  await page.getByRole('radio', { name: 'Erledigt' }).click();
+  await expect(page.getByRole('row').filter({ hasText: subject })).toContainText('Beantwortet');
+  await page.getByRole('radio', { name: 'Offen' }).click();
   await page.getByRole('button', { name: 'Postfach abrufen' }).click();
   await expect(page.getByText(`1 Antwort der Anfrage ${reference} zugeordnet.`)).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: subject })).toHaveCount(1); // no second inquiry
+  // The answer reopened the done inquiry: it is back in the open list (and there is no second inquiry).
+  await expect(page.getByRole('row').filter({ hasText: subject })).toHaveCount(1);
   const answered = page.getByRole('row').filter({ hasText: subject });
   await expect(answered.getByText('Neue Nachricht')).toBeVisible();
   await expect(answered.getByText('In Prüfung')).toBeVisible();

@@ -7,6 +7,7 @@ import { badRequest, conflict, notFound } from '../common/errors.js';
 import { DB, type Database, type DbOrTx } from '../database/database.module.js';
 import { analysisRuns, approvals, draftRevisions, inquiries, replyDrafts, users } from '../database/schema.js';
 import { AdoptAnalysisDto, RevisionActionDto, SaveDraftDto } from './inquiries.schemas.js';
+import { lockOpenInquiry } from './inquiry-state.js';
 
 /**
  * Reply drafts with optimistic locking. `revision` counts content versions; every write
@@ -60,6 +61,8 @@ export class DraftsService {
 
   async save(inquiryId: string, dto: SaveDraftDto, user: AuthUser) {
     await this.db.transaction(async (tx) => {
+      // A DONE inquiry is read-only until it is reopened (also fixes the lock order: inquiry, then draft).
+      await lockOpenInquiry(tx, inquiryId);
       const [updated] = await tx
         .update(replyDrafts)
         .set({ currentText: dto.text, revision: dto.expectedRevision + 1, updatedBy: user.id, updatedAt: new Date() })
@@ -90,6 +93,8 @@ export class DraftsService {
   /** Approves exactly the given revision and stores an immutable copy of its text. */
   async approve(inquiryId: string, dto: RevisionActionDto, user: AuthUser) {
     await this.db.transaction(async (tx) => {
+      // A DONE inquiry is read-only until it is reopened (also fixes the lock order: inquiry, then draft).
+      await lockOpenInquiry(tx, inquiryId);
       const now = new Date();
       const [approved] = await tx
         .update(replyDrafts)
@@ -127,6 +132,8 @@ export class DraftsService {
   /** Re-opens an approved draft for editing. The approval record itself stays unchanged. */
   async reopen(inquiryId: string, dto: RevisionActionDto, user: AuthUser) {
     await this.db.transaction(async (tx) => {
+      // A DONE inquiry is read-only until it is reopened (also fixes the lock order: inquiry, then draft).
+      await lockOpenInquiry(tx, inquiryId);
       const [reopened] = await tx
         .update(replyDrafts)
         .set({ status: 'DRAFT', updatedBy: user.id, updatedAt: new Date() })
@@ -165,6 +172,8 @@ export class DraftsService {
     }
 
     await this.db.transaction(async (tx) => {
+      // A DONE inquiry is read-only until it is reopened (also fixes the lock order: inquiry, then draft).
+      await lockOpenInquiry(tx, inquiryId);
       const [existing] = await tx.select().from(replyDrafts).where(eq(replyDrafts.inquiryId, inquiryId)).for('update');
       if (!existing) {
         const [created] = await tx

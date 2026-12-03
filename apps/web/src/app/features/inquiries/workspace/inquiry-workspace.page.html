@@ -28,10 +28,19 @@
         </div>
       </div>
       <div class="actions">
-        <button mat-flat-button (click)="runAnalysis()" [disabled]="analyzing()">
-          <mat-icon>{{ auth.isDemoMode() ? 'science' : 'auto_awesome' }}</mat-icon>
-          {{ a ? 'Erneut analysieren' : auth.isDemoMode() ? 'Simulierte Analyse starten' : 'KI-Analyse starten' }}
-        </button>
+        @if (isDone()) {
+          <button mat-flat-button (click)="reopenInquiry()" [disabled]="changingStatus()">
+            <mat-icon>undo</mat-icon> Wieder öffnen
+          </button>
+        } @else {
+          <button mat-stroked-button (click)="closeInquiry()" [disabled]="changingStatus() || analyzing()">
+            <mat-icon>done_all</mat-icon> Als erledigt markieren
+          </button>
+          <button mat-flat-button (click)="runAnalysis()" [disabled]="analyzing()">
+            <mat-icon>{{ auth.isDemoMode() ? 'science' : 'auto_awesome' }}</mat-icon>
+            {{ a ? 'Erneut analysieren' : auth.isDemoMode() ? 'Simulierte Analyse starten' : 'KI-Analyse starten' }}
+          </button>
+        }
       </div>
     </header>
 
@@ -68,12 +77,33 @@
             @if (d.draft?.status === 'DRAFT' && d.approvals.length > 0) {
               Die zuvor freigegebene Antwort ist wieder in Bearbeitung und muss erneut freigegeben werden.
             }
+            Ist keine Antwort nötig – etwa bei einem Dank –, können Sie die Anfrage direkt als erledigt markieren.
           </p>
+        </div>
+        <button mat-stroked-button (click)="closeInquiry()" [disabled]="changingStatus()">Als erledigt markieren</button>
+      </div>
+    }
+
+    @if (isDone()) {
+      <div class="callout done" role="status">
+        <mat-icon aria-hidden="true">done_all</mat-icon>
+        <div class="grow">
+          <strong>Erledigt{{ d.inquiry.resolution ? ' – ' + resolutionLabels[d.inquiry.resolution] : '' }}</strong>
+          <p>
+            Am {{ d.inquiry.closedAt | date: 'dd.MM.yyyy' }} um {{ d.inquiry.closedAt | date: 'HH:mm' }} Uhr{{ d.inquiry.closedByName ? ' von ' + d.inquiry.closedByName : '' }}
+            als erledigt markiert. Die Anfrage ist schreibgeschützt; zum Weiterarbeiten „Wieder öffnen“.
+            @if (d.inquiry.source === 'EMAIL') {
+              Schreibt der Kunde erneut, wird sie beim Abruf des Postfachs automatisch wieder geöffnet.
+            }
+          </p>
+          @if (d.inquiry.closeNote) {
+            <p class="close-note"><span class="label">Notiz:</span> {{ d.inquiry.closeNote }}</p>
+          }
         </div>
       </div>
     }
 
-    @if (d.newerAnalysisAvailable && !analyzing()) {
+    @if (d.newerAnalysisAvailable && !analyzing() && !isDone()) {
       <div class="callout info" role="status">
         <mat-icon aria-hidden="true">update</mat-icon>
         <div class="grow">
@@ -100,7 +130,7 @@
 
     <!-- History & approvals -->
     <mat-accordion class="history">
-      <mat-expansion-panel (opened)="loadHistory()">
+      <mat-expansion-panel (opened)="onHistoryToggled(true)" (closed)="onHistoryToggled(false)">
         <mat-expansion-panel-header>
           <mat-panel-title><mat-icon aria-hidden="true">history</mat-icon> Verlauf, Revisionen und Freigaben</mat-panel-title>
           <mat-panel-description>{{ d.approvals.length }} Freigabe(n) · {{ d.analyses.length }} Analyse(n)</mat-panel-description>
@@ -288,7 +318,7 @@
       <h2 class="panel-title" id="col-draft"><mat-icon aria-hidden="true">edit_document</mat-icon> Antwortentwurf</h2>
       @if (d.draft) {
         <mat-button-toggle-group [value]="view()" (change)="view.set($event.value)" aria-label="Ansicht" hideSingleSelectionIndicator>
-          <mat-button-toggle value="edit">{{ isApproved() ? 'Fassung' : 'Bearbeiten' }}</mat-button-toggle>
+          <mat-button-toggle value="edit">{{ isApproved() || isDone() ? 'Fassung' : 'Bearbeiten' }}</mat-button-toggle>
           <mat-button-toggle value="compare">Vergleich</mat-button-toggle>
         </mat-button-toggle-group>
       }
@@ -302,12 +332,16 @@
           <p>{{ a?.errorMessage }}</p>
           <p class="small">Es wurde kein Entwurf erzeugt{{ d.draft ? ' – Ihr bisheriger Entwurf bleibt unverändert' : '' }}. Im KI-Modus wird nicht auf simulierte Ergebnisse ausgewichen.</p>
         </div>
-        <button mat-stroked-button (click)="runAnalysis()">Erneut versuchen</button>
+        @if (!isDone()) {
+          <button mat-stroked-button (click)="runAnalysis()">Erneut versuchen</button>
+        }
       </div>
     }
 
     @if (!d.draft) {
-      @if (!a && !analyzing()) {
+      @if (isDone()) {
+        <p class="muted">Kein Antwortentwurf – die Anfrage wurde ohne Antwort erledigt.</p>
+      } @else if (!a && !analyzing()) {
         <app-empty-state icon="auto_awesome" title="Noch kein Antwortentwurf"
           text="Starten Sie die Analyse. Danach erscheint hier ein Entwurf, den Sie prüfen, bearbeiten und freigeben können.">
           <button mat-flat-button (click)="runAnalysis()">{{ auth.isDemoMode() ? 'Simulierte Analyse starten' : 'KI-Analyse starten' }}</button>
@@ -336,7 +370,9 @@
             <strong>Antwort freigegeben</strong>
             <p>Am {{ draft.approvedAt | date: 'dd.MM.yyyy' }} um {{ draft.approvedAt | date: 'HH:mm' }} Uhr von {{ draft.approvedByName }} (Revision {{ draft.approvedRevision }}). Es wurde nichts versendet.</p>
           </div>
-          <button mat-button (click)="reopen()">Erneut bearbeiten</button>
+          @if (!isDone()) {
+            <button mat-button (click)="reopen()">Erneut bearbeiten</button>
+          }
         </div>
 
         @if (d.email; as mail) {
@@ -344,11 +380,16 @@
           @if (stored && !mail.answeredDraft) {
             <div class="callout info mail-draft" role="status">
               <mat-icon aria-hidden="true">drafts</mat-icon>
-              <p>
+              <div class="grow">
                 <strong>Als Entwurf im Postfach</strong>
-                Am {{ stored.createdAt | date: 'dd.MM.yyyy, HH:mm' }} Uhr{{ stored.createdByName ? ' von ' + stored.createdByName : '' }} im Ordner „{{ stored.mailbox }}“ abgelegt.
-                Bitte im E-Mail-Programm prüfen und von dort senden.
-              </p>
+                <p>
+                  Am {{ stored.createdAt | date: 'dd.MM.yyyy, HH:mm' }} Uhr{{ stored.createdByName ? ' von ' + stored.createdByName : '' }} im Ordner „{{ stored.mailbox }}“ abgelegt.
+                  Bitte im E-Mail-Programm prüfen und von dort senden{{ isDone() ? '.' : ' – danach die Anfrage als erledigt markieren.' }}
+                </p>
+              </div>
+              @if (!isDone()) {
+                <button mat-stroked-button (click)="closeInquiry()" [disabled]="changingStatus()">Als erledigt markieren</button>
+              }
             </div>
           } @else if (stored) {
             <div class="callout warning mail-draft" role="status">
@@ -359,6 +400,8 @@
                 bitte erneut bearbeiten und freigeben.
               </p>
             </div>
+          } @else if (isDone()) {
+            <!-- Nothing to store while done. -->
           } @else if (mailEnabled()) {
             <div class="callout info mail-draft" role="note">
               <mat-icon aria-hidden="true">forward_to_inbox</mat-icon>
@@ -394,8 +437,8 @@
         @if (a?.basisNotice) {
           <div class="callout warning" role="note"><mat-icon aria-hidden="true">info</mat-icon><p><strong>Hinweis zur Wissensgrundlage</strong>{{ a?.basisNotice }}</p></div>
         }
-        @if (isApproved()) {
-          <div class="approved-view" tabindex="0" aria-label="Freigegebene Fassung">{{ draft.currentText }}</div>
+        @if (isApproved() || isDone()) {
+          <div class="approved-view" tabindex="0" [attr.aria-label]="isApproved() ? 'Freigegebene Fassung' : 'Entwurf (schreibgeschützt)'">{{ draft.currentText }}</div>
         } @else {
           <label class="visually-hidden" for="draft-editor">Antwortentwurf bearbeiten</label>
           <textarea
@@ -425,7 +468,7 @@
           Revision {{ draft.revision }} · zuletzt geändert {{ draft.updatedAt | date: 'dd.MM.yyyy, HH:mm' }}{{ draft.updatedByName ? ' von ' + draft.updatedByName : '' }}
         </span>
         <span class="spacer"></span>
-        @if (!isApproved()) {
+        @if (!isApproved() && !isDone()) {
           <button mat-stroked-button (click)="save()" [disabled]="!dirty() || saving()" matTooltip="Speichern (Strg+S)">
             <mat-icon>save</mat-icon> {{ saving() ? 'Speichert …' : 'Speichern' }}
           </button>

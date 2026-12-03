@@ -39,8 +39,8 @@ export class EmptyStateComponent {
 export class InquiryStatusChip {
   readonly status = input.required<InquiryStatus>();
   protected readonly label = computed(() => INQUIRY_STATUS_LABELS[this.status()]);
-  protected readonly tone = computed(() => ({ NEW: 'chip neutral', IN_REVIEW: 'chip info', APPROVED: 'chip success' })[this.status()]);
-  protected readonly icon = computed(() => ({ NEW: 'mark_email_unread', IN_REVIEW: 'rate_review', APPROVED: 'verified' })[this.status()]);
+  protected readonly tone = computed(() => ({ NEW: 'chip neutral', IN_REVIEW: 'chip info', APPROVED: 'chip success', DONE: 'chip done' })[this.status()]);
+  protected readonly icon = computed(() => ({ NEW: 'mark_email_unread', IN_REVIEW: 'rate_review', APPROVED: 'verified', DONE: 'done_all' })[this.status()]);
 }
 
 @Component({

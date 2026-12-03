@@ -32,7 +32,7 @@ erDiagram
 | `chunks` | Text, Überschriftenpfad, Seiten- bzw. Zeilenbereich, generierte `tsvector`-Spalte (german) mit GIN-Index |
 | `embedding_spaces` | eindeutig je Anbieter + Modell + Dimension + Vorverarbeitung + Eingabeformat |
 | `chunk_embeddings` | dimensionsloser `vector` + `dimension` mit `CHECK (vector_dims(embedding) = dimension)`; PK (chunk, space) ⇒ idempotente Indexierung |
-| `inquiries` | Betreff, Text, Kundenname, Gebäude/Wohnung, Status; `source` = `MANUAL` oder `EMAIL`; `created_by` ist bei E-Mail-Anfragen leer |
+| `inquiries` | Betreff, Text, Kundenname, Gebäude/Wohnung, Status (siehe [Status einer Anfrage](#status-einer-anfrage)); `source` = `MANUAL` oder `EMAIL`; `created_by` ist bei E-Mail-Anfragen leer; bei `DONE` Abschlusszeitpunkt, Person, Art (`ANSWERED`/`NO_ANSWER`) und Notiz |
 | `mail_messages` | nur bei `source = EMAIL`: alle E-Mails der Unterhaltung, älteste zuerst – `direction` `IN` (vom Kunden übernommen) oder `OUT` (als Entwurf abgelegte Antwort); `message_key` (Message-ID, sonst SHA-256 der Rohdaten; UNIQUE ⇒ keine Doppelübernahme), `message_id`/`references` für die Zuordnung, Absender, Reply-To, Empfänger, Betreff, Text, Empfangszeit, Ordner, Anhangzahl, gekürzt-Kennzeichen; bei `OUT` die freigegebene Revision und die Person. `inquiries.last_follow_up_at` hält den Eingang der letzten Antwort des Kunden (Datenbankzeit) |
 | `analysis_runs` | Modus, Anbieter, Modell, Promptversion, Retrieval-Details, validiertes Ergebnis, Hinweise, Token (Input, davon gecacht/Cache-Schreiben, Output, davon Reasoning), Dauer, Rohausgabe (nur Admin-API) |
 | `analysis_sources` | genau die Abschnitte, die der Generator erhalten hat, mit Rang, Score, `cited` |
@@ -41,6 +41,28 @@ erDiagram
 | `approvals` | unveränderbare Kopie des freigegebenen Textes mit Revision, Zeitpunkt, Benutzer |
 | `eval_cases`, `eval_runs`, `eval_results` | Datensatz (gespiegelt aus `data/eval/dataset.json`), Läufe mit Konfiguration/Kennzahlen, Einzelergebnisse inkl. manueller Bewertung |
 | `audit_events` | Änderungsereignisse (Login, Upload, Verarbeitung, Analyse, Speichern, Freigabe …) |
+
+## Status einer Anfrage
+
+| Status | Bedeutung | Übergang |
+|---|---|---|
+| `NEW` | erfasst bzw. aus dem Postfach übernommen, noch kein Entwurf | erste erfolgreiche Analyse ⇒ `IN_REVIEW` |
+| `IN_REVIEW` | Entwurf in Bearbeitung | Freigabe ⇒ `APPROVED` |
+| `APPROVED` | Antwort freigegeben (nichts versendet) | *Erneut bearbeiten*, Übernahme einer neuen Analyse oder Antwort des Kunden ⇒ `IN_REVIEW` |
+| `DONE` | von einem Menschen als erledigt markiert: `ANSWERED` (nur mit mindestens einer Freigabe) oder `NO_ANSWER` (Dank, Werbung, Fehlläufer …) | *Wieder öffnen* oder Antwort des Kunden ⇒ Status nach Stand des Entwurfs |
+
+`POST /inquiries/:id/close` und `…/reopen` sperren die Anfragezeile (`FOR UPDATE`) und schreiben die
+Audit-Ereignisse `inquiry.closed` (Art, vorheriger Status, Notiz) bzw. `inquiry.reopened`.
+Wiedergeöffnet wird nach dem Entwurf: keiner ⇒ `NEW`, in Bearbeitung ⇒ `IN_REVIEW`, freigegeben ⇒
+`APPROVED`; die Abschlussfelder werden geleert (die Historie behält sie). Solange eine Anfrage
+`DONE` ist, lehnen Analyse, Entwurf (speichern, freigeben, erneut bearbeiten, Analyse übernehmen) und
+Entwurfsablage im Postfach mit 409 `INQUIRY_DONE` ab. Alle diese Schreibvorgänge sperren zuerst die
+Anfrage (`lockOpenInquiry`) und erst danach den Entwurf – dieselbe Reihenfolge wie beim Abschließen,
+damit sich Abschluss und Bearbeitung nicht überholen und keine Verklemmung entsteht. Eine Antwort des
+Kunden auf eine erledigte Anfrage öffnet sie wieder (siehe [Postfach](#postfach-imap-optional)),
+„Neue Nachricht“ entfällt bei `DONE`. Die Liste filtert mit `status=OPEN` auf alles außer `DONE`
+(Standard der Oberfläche). Die Migration `0006_inquiry_done` ergänzt den Enum-Wert, das Enum für die
+Art des Abschlusses und die Spalten.
 
 ## Dokumentverarbeitung
 
@@ -87,8 +109,9 @@ eingegangene E-Mails wie abgelegte Entwürfe –, danach über die Vorgangsnumme
 in dieser Unterhaltung schon als Absender, Reply-To oder Empfänger vorkommt (Vergleich ohne
 Groß-/Kleinschreibung); sonst entsteht eine neue Anfrage. Die Antwort wird in einer Transaktion mit
 gesperrter Anfrage gespeichert: `IN`-Zeile, `last_follow_up_at = now()`, bei Status `APPROVED`
-zurück auf `IN_REVIEW` und Entwurf auf `DRAFT` (der Freigabeeintrag bleibt unverändert), Audit
-`inquiry.follow_up_received` mit `reopened`. „Neue Nachricht“ (Liste und Arbeitsbereich) gilt,
+oder `DONE` zurück auf `IN_REVIEW` (ohne Entwurf `NEW`), ein freigegebener Entwurf wieder auf `DRAFT`
+(der Freigabeeintrag bleibt unverändert), Abschlussfelder geleert, Audit
+`inquiry.follow_up_received` mit `reopened` und `previousStatus`. „Neue Nachricht“ (Liste und Arbeitsbereich) gilt,
 solange `last_follow_up_at` jünger ist als die letzte Analyse; beide Zeitpunkte stammen aus der
 Datenbank, damit eine abweichende Uhr des API-Rechners nichts verfälscht. Die Analyse erhält bei
 Anfragen mit Antworten den Gesprächstext aller `IN`-E-Mails (älteste zuerst, ab der zweiten mit
@@ -105,9 +128,10 @@ keine automatische Analyse, keine Verarbeitung von Anhängen. Unverschlüsselte 
 
 **Tests:** Unit-Tests für die reinen Funktionen; Integrationstests gegen ein echtes IMAP-Testpostfach
 (GreenMail, eigenes Konto, wird vor jedem Test geleert), darunter Zuordnung per Kopfzeilen und per
-Vorgangsnummer (nur Beteiligte), Wiederöffnen der Freigabe, Entwurf als Antwort auf die neueste
+Vorgangsnummer (nur Beteiligte), Wiederöffnen der Freigabe und einer erledigten Anfrage, Entwurf als Antwort auf die neueste
 E-Mail und – im REAL-Modus mit Test-Sprachmodell – der Gesprächstext im Prompt ohne eigene Antwort;
-ein Playwright-Test vom Eingang über den Entwurf im Postfach bis zur zugeordneten Antwort des Kunden.
+ein Playwright-Test vom Eingang über den Entwurf im Postfach und den Abschluss als „beantwortet“ bis zur
+zugeordneten Antwort des Kunden, die die Anfrage wieder öffnet.
 
 ## KI-Anbieter
 
@@ -195,9 +219,10 @@ Alle Pfade unter `/api`, vollständig in OpenAPI (`/api/docs`, `/api/openapi.jso
 | `GET /auth/csrf`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/me` | – | Authentifizierung |
 | `GET/POST /inquiries`, `GET /inquiries/samples`, `GET /inquiries/:id`, `GET /inquiries/:id/history` | SUPPORT, ADMIN | Anfragen (paginiert, filterbar) |
 | `POST /inquiries/:id/analyses`, `GET /inquiries/:id/analyses`, `GET /analyses/:id`, `PUT /analyses/:id/feedback` | SUPPORT, ADMIN | Analysen, Feedback |
-| `PUT /inquiries/:id/draft`, `POST …/draft/approve`, `…/reopen`, `…/adopt`, `GET …/draft/revisions` | SUPPORT, ADMIN | Entwurf (409 `REVISION_CONFLICT` / `DRAFT_APPROVED`) |
+| `POST /inquiries/:id/close`, `POST /inquiries/:id/reopen` | SUPPORT, ADMIN | Als erledigt markieren (`ANSWERED`/`NO_ANSWER`, Notiz) bzw. wieder öffnen (409 `INQUIRY_DONE` / `NOT_ANSWERED` / `INQUIRY_NOT_DONE`) |
+| `PUT /inquiries/:id/draft`, `POST …/draft/approve`, `…/draft/reopen`, `…/adopt`, `GET …/draft/revisions` | SUPPORT, ADMIN | Entwurf (409 `REVISION_CONFLICT` / `DRAFT_APPROVED` / `INQUIRY_DONE`) |
 | `GET /chunks/:id`, `GET /documents/:id/versions/:vid/file` | SUPPORT, ADMIN | Quellenansicht, Originaldatei |
-| `POST /mail/fetch`, `GET /mail/status`, `POST /inquiries/:id/mail-draft` | SUPPORT, ADMIN | Postfach abrufen, Status, freigegebene Antwort als Entwurf ablegen (409 `MAIL_DISABLED` / `NOT_FROM_EMAIL` / `DRAFT_NOT_APPROVED` / `REVISION_CONFLICT` / `MAIL_DRAFT_EXISTS`) |
+| `POST /mail/fetch`, `GET /mail/status`, `POST /inquiries/:id/mail-draft` | SUPPORT, ADMIN | Postfach abrufen, Status, freigegebene Antwort als Entwurf ablegen (409 `MAIL_DISABLED` / `NOT_FROM_EMAIL` / `DRAFT_NOT_APPROVED` / `REVISION_CONFLICT` / `MAIL_DRAFT_EXISTS` / `INQUIRY_DONE`) |
 | `GET/POST /documents`, `GET/PATCH /documents/:id`, `POST …/archive`, `…/activate`, `…/versions`, `…/versions/:vid/reprocess` | ADMIN | Wissensbasis |
 | `GET /analyses/:id/raw` | ADMIN | Rohausgabe des Modells |
 | `GET /evaluation/dataset`, `GET/POST /evaluation/runs`, `GET /evaluation/runs/:id`, `PUT /evaluation/results/:id/rating` | ADMIN | Evaluation |

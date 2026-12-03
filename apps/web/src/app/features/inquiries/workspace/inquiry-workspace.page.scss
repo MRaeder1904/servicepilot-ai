@@ -22,7 +22,8 @@ h1 .ref {
 
 .mode-hint,
 .analyzing,
-.callout.info {
+.callout.info,
+.callout.done {
   margin-bottom: 16px;
 }
 
@@ -448,4 +449,12 @@ details[open] > summary .toggle {
 .thread-subject {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.close-note {
+  margin-top: 6px;
+  white-space: pre-line;
+  .label {
+    font-weight: 600;
+  }
 }

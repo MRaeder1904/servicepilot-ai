@@ -2,7 +2,7 @@
 
 Diese Datei hält Implementierungsstand und offene Punkte fest, damit die Arbeit nach einem
 Kontextwechsel fortgesetzt werden kann. Nur tatsächlich ausgeführte Prüfungen sind als erledigt
-markiert. Stand: 02.12.2026.
+markiert. Stand: 03.12.2026.
 
 ## Entscheidungen (Kurzfassung, Details in README und docs/ARCHITECTURE.md)
 
@@ -114,6 +114,20 @@ markiert. Stand: 02.12.2026.
     nur bei neuen Anfragen neu geladen) – vom erweiterten E2E-Test gefunden. Zeitpunkt der
     Folge-E-Mail kommt aus der Datenbank (Vergleich mit Analysezeitpunkten auch bei abweichender
     Uhr des API-Rechners). Gesprächstext hält das Zeichenlimit jetzt auch mit Auslassungshinweis ein.
+  - Commit `7cadecb` gepusht, **CI-Lauf 46915808607 auf GitHub: alle drei Jobs grün**.
+- 03.12.2026: **Status „Erledigt“** (Abschluss des Anwendungsfalls):
+  - Neuer Status `DONE` mit Art des Abschlusses (`ANSWERED` nur nach einer Freigabe, `NO_ANSWER`),
+    Zeitpunkt, Person und optionaler Notiz; Migration `0006_inquiry_done`.
+  - `POST /inquiries/:id/close` und `…/reopen`; solange erledigt, lehnen Analyse, Entwurf und
+    Postfach-Ablage mit 409 `INQUIRY_DONE` ab (Anfrage wird vor dem Entwurf gesperrt). Wieder
+    geöffnet wird nach dem Stand des Entwurfs (`NEW`/`IN_REVIEW`/`APPROVED`).
+  - Antwort des Kunden auf eine erledigte Anfrage öffnet sie wieder (freigegebener Entwurf ⇒ wieder
+    in Bearbeitung), Audit mit `previousStatus`.
+  - Oberfläche: *Als erledigt markieren* (Kopfzeile, Hinweis „Als Entwurf im Postfach“, Hinweis
+    „Neue Nachricht“) mit Dialog; Hinweis „Erledigt – …“ und Schreibschutz; *Wieder öffnen*. Liste
+    standardmäßig „Offen“, neue Filter „Offen“ und „Erledigt“, Art und Datum des Abschlusses in der Zeile.
+  - Dabei behoben: Ein aufgeklappter „Verlauf“ blieb nach dem Neuladen der Anfrage beim Ladebalken
+    stehen; er wird jetzt neu geladen (auch nach Speichern und Postfach-Ablage).
 
 ## Stand
 
@@ -130,27 +144,31 @@ markiert. Stand: 02.12.2026.
   (siehe Verlauf)
 - [x] Postfach-Anbindung: IMAP-Abruf als Anfragen, freigegebene Antwort als Entwurf im Postfach (kein Versand)
 - [x] E-Mail-Verläufe: Antworten des Kunden der Anfrage zuordnen, Hinweis „Neue Nachricht“, Analyse über den Verlauf
+  (CI-Lauf 46915808607 grün)
+- [x] Abschluss: Status „Erledigt“ (beantwortet/ohne Antwort), Schreibschutz, Wiederöffnen, Liste standardmäßig „Offen“
   (lokal geprüft, CI für diesen Stand noch nicht gelaufen)
 - [x] README, Architektur, Prompt-Changelog
 
 ## Tatsächlich ausgeführte Prüfungen
 
 Nach dem Einbau von Gemini (02.12.2026) ausgeführt; Typprüfung, Lint, Unit- und Integrationstests,
-Build, E2E und Geheimnis-Scan zuletzt auf dem Stand mit E-Mail-Verläufen (02.12.2026, 16:25 Uhr):
+Build, E2E und Geheimnis-Scan zuletzt auf dem Stand mit Status „Erledigt“ (03.12.2026):
 
 | Prüfung | Ergebnis |
 |---|---|
 | `npm run typecheck` (api inkl. Tests, web, e2e) | bestanden |
 | `npm run lint` (oxlint, type-aware) | ohne Befunde |
 | `npm test` | API 101/101 (11 Dateien, darunter 18 Gemini-Adaptertests mit echtem SDK und injiziertem `fetch` und 17 Tests zum E-Mail-Parsen/Überspringen/Entwurf/Verlauf), Web 8/8 |
-| `npm run test:integration` (echtes PostgreSQL 18 + pgvector 0.8.7, GreenMail 2.1.15) | 45/45 bestanden (7 Dateien, davon 10 Postfach-Tests, 4 davon zu Verläufen inkl. REAL-Modus mit Test-Sprachmodell) |
+| `npm run test:integration` (echtes PostgreSQL 18 + pgvector 0.8.7, GreenMail 2.1.15) | 50/50 bestanden (8 Dateien, davon 10 Postfach-Tests, 4 davon zu Verläufen inkl. REAL-Modus mit Test-Sprachmodell, eine Datei mit 5 Tests zum Abschluss: ohne Antwort, „beantwortet“ erst nach Freigabe, Schreibschutz, Wiederöffnen, Eingabeprüfung) |
 | `npm run build` | API und Web gebaut |
-| `npm start` (`docker compose up -d --build --wait` auf bestehenden Volumes) | alle Container healthy, Demomodus |
-| `npm run test:e2e` (Playwright) | 10/10 bestanden gegen einen **getrennten** Wegwerf-Stack (`docker compose -p servicepilot-e2e`, Ports 18080/15432/13143, Umgebung aus `.env.example` mit `MAIL_ENABLED=true`, Demomodus, keine Schlüssel); der Postfach-Test umfasst jetzt die Antwort des Kunden (Zuordnung, „Neue Nachricht“, Verlauf, erneute Analyse). Der lokale Haupt-Stack blieb unberührt |
+| `npm start` (`docker compose up -d --build --wait` auf bestehenden Volumes) | alle Container healthy, KI-Modus (Gemini) mit Testpostfach; Migration `0006_inquiry_done` auf der Benutzerdatenbank eingespielt (vorher mit `pg_dump` gesichert), alle 14 Anfragen erhalten |
+| `npm run test:e2e` (Playwright) | 11/11 bestanden gegen einen **getrennten** Wegwerf-Stack (`docker compose -p servicepilot-e2e`, Ports 18080/15432/13143, Umgebung aus `.env.example` mit `MAIL_ENABLED=true`, Demomodus, keine Schlüssel); der Postfach-Test umfasst die Antwort des Kunden und jetzt auch den Abschluss als „beantwortet“, den die Antwort wieder öffnet; neuer Test 11: ohne Antwort erledigen, Liste „Offen“/„Erledigt“, wieder öffnen. Danach nur noch der Leertext des Filters „Erledigt“ geändert (Typprüfung, Build und Unit-Tests danach erneut bestanden). Der lokale Haupt-Stack blieb unberührt |
 | Browser (getrennter Stack, 800 px) | `mail:demo` ⇒ *Postfach abrufen*: „3 E-Mails als Anfragen übernommen. Übersprungen: 1 automatische Antwort.“; Kontaktformular-Mail mit Reply-To und Anhang-Hinweis; Analyse ⇒ Freigabe ⇒ Entwurf im Ordner „Drafts“ an die Reply-To-Adresse; Einstellungen mit Postfach-Abschnitt |
 | Browser, E-Mail-Verläufe (getrennter Stack) | Entwurf ablegen ⇒ `mail:demo -- --antwort` ⇒ *Postfach abrufen*: „1 Antwort der Anfrage ANF-1001 zugeordnet.“, Anfrage oben mit „In Prüfung“ und „Neue Nachricht“; Arbeitsbereich mit Hinweis, Verlauf (Entwurf aufklappbar), „Diese Fassung liegt bereits im Postfach“ nach erneuter Freigabe derselben Revision; Entwurfs-Hinweis „als Antwort auf die neueste Nachricht des Kunden“ |
 | Migration 0004/0005 auf einer **Kopie** der Benutzerdatenbank (`pg_dump` ⇒ `servicepilot_migtest`) | 3 E-Mail-Anfragen als `IN`, 1 abgelegter Entwurf als `OUT` (Text = Freigabetext, Empfänger = Reply-To), `inquiry_emails` entfernt. Danach wurde die Benutzerdatenbank mit `npm start` migriert (vorher mit `pg_dump` gesichert); alle 3 E-Mail-Anfragen sind erhalten |
-| Geheimnis-Scan (Schlüsselwerte aus `.env`, Postfach-Passwort falls gesetzt, typische Muster) | 225 Dateien, 0 Funde |
+| Browser, Status „Erledigt“ (getrennter Stack, 1440 px und 375 px) | freigegebene Anfrage *Als erledigt markieren* ⇒ Dialog mit „Beantwortet“ vorausgewählt ⇒ Hinweis „Erledigt – Beantwortet“ mit Zeitpunkt, Person, Notiz; Entwurf schreibgeschützt, kein „Erneut bearbeiten“, oben *Wieder öffnen*; Liste „Erledigt“ mit „Beantwortet · Datum“; schmale Ansicht: Knöpfe brechen sauber um; Konsole ohne neue Fehler |
+| README-Screenshots (`npm run screenshots`, Haupt-Stack im KI-Modus) | 6/6 erzeugt; Analyse der Demo-Anfrage mit Gemini erfolgreich, Arbeitsbereich mit *Als erledigt markieren* |
+| Geheimnis-Scan (Schlüsselwerte aus `.env`, Postfach-Passwort falls gesetzt, typische Muster) | 230 Dateien, 0 Funde |
 | REAL-Verdrahtung ohne Netzwerk (Dummy-Schlüssel, Worker aus, Testdatenbank) | `gemini`: Sprachmodell `gemini-3.8-flash`, Embeddings `gemini-embedding-2`/1536, `/api/system/info` meldet „Google Gemini“; `openai`: `gpt-6-luna`, `text-embedding-3-small`/1536, „OpenAI“ |
 | `scripts/start.mjs` mit `AI_MODE=real` ohne `GEMINI_API_KEY` bzw. mit `AI_PROVIDER=claude` | Abbruch vor Docker mit Hinweis auf https://aistudio.google.com/apikey bzw. „unbekannt“ |
 | Browser (Einstellungen im Demomodus) | Seite vollständig, Preisquelle „Gemini API Free Tier“, keine neuen Konsolenfehler |
@@ -191,8 +209,9 @@ Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (s
   Interactions API (mit `store: false`) prüfen, falls `generateContent` abgekündigt wird.
 - Free Tier: Inhalte dürfen von Google zur Produktverbesserung genutzt werden – nur fiktive Daten.
 - E-Mail-Verläufe: nur mit simulierten Antworten im Testpostfach geprüft – ob echte E-Mail-Programme
-  beim Senden des Entwurfs `References` und Betreff übernehmen, ist offen. CI für diesen Stand
-  steht aus (nach Commit/Push).
+  beim Senden des Entwurfs `References` und Betreff übernehmen, ist offen.
+- Abschluss: ServicePilot erfährt nicht, ob die Antwort tatsächlich gesendet wurde – „Beantwortet“
+  bestätigt der Mensch. Kein automatisches Erledigen und keine Wiedervorlage/Fristen.
 - Postfach: nur gegen GreenMail geprüft, nicht gegen einen echten Anbieter; OAuth2 (Microsoft 365,
   Gmail ohne App-Passwort) nicht umgesetzt. Mögliche nächste Schritte: Anhänge anzeigen, Analyse direkt nach dem Abruf anstoßen
   (optional), mehrere Postfächer.

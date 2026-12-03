@@ -24,12 +24,14 @@ import {
   CITATION_STATUS_LABELS,
   errorTitle,
   formatReference,
+  RESOLUTION_LABELS,
 } from '../../../core/labels';
 import { AnalysisSource, DraftRevision, HistoryEvent, InquiryDetail } from '../../../core/models';
 import { NotifyService } from '../../../core/notify.service';
 import { confirmAction } from '../../../shared/confirm-dialog.component';
 import { DiffViewComponent } from '../../../shared/diff-view.component';
 import { AnswerabilityChip, CategoryChip, EmptyStateComponent, InquiryStatusChip } from '../../../shared/ui';
+import { askCloseInquiry } from './close-inquiry-dialog.component';
 import { SourceDialogComponent } from './source-dialog.component';
 
 interface ConflictInfo {
@@ -76,6 +78,7 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
   protected readonly labels = { citation: CITATION_STATUS_LABELS, audit: AUDIT_ACTION_LABELS, change: CHANGE_TYPE_LABELS };
   protected readonly errorTitle = errorTitle;
   protected readonly ref = formatReference;
+  protected readonly resolutionLabels = RESOLUTION_LABELS;
   /** "Name <address>" of an e-mail participant. */
   protected address(name: string | null, address: string | null): string {
     if (!address) return name ?? 'unbekannt';
@@ -93,11 +96,14 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
   protected readonly analysis = computed(() => this.detail()?.latestAnalysis ?? null);
   protected readonly draft = computed(() => this.detail()?.draft ?? null);
   protected readonly isApproved = computed(() => this.draft()?.status === 'APPROVED');
+  /** Closed by a person: read-only until reopened (or until the customer writes again). */
+  protected readonly isDone = computed(() => this.detail()?.inquiry.status === 'DONE');
 
   // ----- UI state -----
   protected readonly analyzing = signal(false);
   protected readonly saving = signal(false);
   protected readonly approving = signal(false);
+  protected readonly changingStatus = signal(false);
   protected readonly savingMailDraft = signal(false);
   protected readonly mailEnabled = computed(() => this.auth.systemInfo()?.mailEnabled ?? false);
   protected readonly editorText = signal('');
@@ -106,6 +112,8 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
   protected readonly tabIndex = signal(1);
   protected readonly revisions = signal<DraftRevision[] | null>(null);
   protected readonly history = signal<HistoryEvent[] | null>(null);
+  /** The history panel is expanded – reload its content together with the inquiry. */
+  private readonly historyOpen = signal(false);
 
   protected readonly dirty = computed(() => {
     const d = this.draft();
@@ -162,8 +170,7 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
           void this.router.navigate([], { queryParams: {}, replaceUrl: true });
           this.runAnalysis();
         }
-        this.revisions.set(null);
-        this.history.set(null);
+        this.resetHistory();
       },
       error: (err) => this.loadError.set(toApiError(err).message),
     });
@@ -232,6 +239,7 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
         next: (draft) => {
           this.conflict.set(null);
           this.patchDraft(draft);
+          this.resetHistory();
           this.notify.success(`Entwurf gespeichert (Revision ${draft.revision}).`);
         },
         error: (err) => this.handleWriteError(err),
@@ -294,14 +302,79 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
         next: (email) => {
           const current = this.detail();
           if (current) this.detail.set({ ...current, email });
+          this.resetHistory();
           this.notify.success('Antwort als Entwurf im Postfach abgelegt – es wurde nichts versendet.');
         },
         error: (err) => {
           this.notify.error(err);
           // The draft state changed meanwhile (e.g. reopened or already stored by someone else).
-          if (['REVISION_CONFLICT', 'MAIL_DRAFT_EXISTS', 'DRAFT_NOT_APPROVED'].includes(toApiError(err).code)) this.load(this.id());
+          if (['REVISION_CONFLICT', 'MAIL_DRAFT_EXISTS', 'DRAFT_NOT_APPROVED', 'INQUIRY_DONE'].includes(toApiError(err).code)) this.load(this.id());
         },
       });
+  }
+
+  // ----- inquiry status -----
+  /** Marks the inquiry as done (answered or no answer needed). Nothing is sent. */
+  protected async closeInquiry(): Promise<void> {
+    const d = this.detail();
+    if (!d || this.isDone() || this.changingStatus()) return;
+    if (this.dirty()) {
+      const discard = await confirmAction(this.dialog, {
+        title: 'Ungespeicherte Änderungen verwerfen?',
+        message: 'Der Entwurf enthält ungespeicherte Änderungen. Eine erledigte Anfrage ist schreibgeschützt – speichern Sie vorher, wenn Sie die Änderungen behalten möchten.',
+        confirmLabel: 'Verwerfen und fortfahren',
+        danger: true,
+      });
+      if (!discard) return;
+    }
+    const choice = await askCloseInquiry(this.dialog, { canCloseAsAnswered: d.canCloseAsAnswered, fromEmail: d.inquiry.source === 'EMAIL' });
+    if (!choice) return;
+    this.changingStatus.set(true);
+    this.api
+      .closeInquiry(this.id(), choice.resolution, choice.note)
+      .pipe(finalize(() => this.changingStatus.set(false)))
+      .subscribe({
+        next: (detail) => {
+          this.applyDetail(detail);
+          this.notify.success('Anfrage als erledigt markiert – es wurde nichts versendet.');
+        },
+        error: (err) => {
+          this.notify.error(err);
+          if (['INQUIRY_DONE', 'NOT_ANSWERED'].includes(toApiError(err).code)) this.load(this.id(), true);
+        },
+      });
+  }
+
+  protected reopenInquiry(): void {
+    if (!this.isDone() || this.changingStatus()) return;
+    this.changingStatus.set(true);
+    this.api
+      .reopenInquiry(this.id())
+      .pipe(finalize(() => this.changingStatus.set(false)))
+      .subscribe({
+        next: (detail) => {
+          // Unsaved text from before someone else closed the inquiry stays in the editor.
+          this.applyDetail(detail, this.dirty());
+          this.notify.success('Anfrage wieder geöffnet.');
+        },
+        error: (err) => {
+          this.notify.error(err);
+          if (toApiError(err).code === 'INQUIRY_NOT_DONE') this.load(this.id(), true);
+        },
+      });
+  }
+
+  private applyDetail(detail: InquiryDetail, keepEditor = false): void {
+    this.conflict.set(null);
+    this.detail.set(detail);
+    if (!keepEditor) this.editorText.set(detail.draft?.currentText ?? '');
+    this.resetHistory();
+  }
+
+  private resetHistory(): void {
+    this.revisions.set(null);
+    this.history.set(null);
+    if (this.historyOpen()) this.loadHistory();
   }
 
   /** Loads the current server state into the editor (own unsaved changes are discarded). */
@@ -332,7 +405,8 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
       return;
     }
     this.notify.error(e);
-    if (e.code === 'DRAFT_APPROVED') this.load(this.id(), true);
+    // Approved or closed by someone else meanwhile: show the current state, keep the editor text.
+    if (e.code === 'DRAFT_APPROVED' || e.code === 'INQUIRY_DONE') this.load(this.id(), true);
   }
 
   // ----- sources / feedback / history -----
@@ -364,7 +438,12 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
     });
   }
 
-  protected loadHistory(): void {
+  protected onHistoryToggled(open: boolean): void {
+    this.historyOpen.set(open);
+    if (open) this.loadHistory();
+  }
+
+  private loadHistory(): void {
     if (this.history() !== null) return;
     this.api.history(this.id()).subscribe({ next: (h) => this.history.set(h), error: (e) => this.notify.error(e) });
     if (this.draft()) this.api.revisions(this.id()).subscribe({ next: (r) => this.revisions.set(r), error: () => this.revisions.set([]) });
