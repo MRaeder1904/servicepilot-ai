@@ -4,7 +4,7 @@ Diese Datei hält Implementierungsstand und offene Punkte fest, damit die Arbeit
 Kontextwechsel fortgesetzt werden kann. Nur tatsächlich ausgeführte Prüfungen sind als erledigt
 markiert. Stand: 03.12.2026.
 
-## Entscheidungen (Kurzfassung, Details in README und docs/ARCHITECTURE.md)
+## Entscheidungen (Kurzfassung, Details in docs/ARCHITECTURE.md, docs/SETUP.md und docs/EVALUATION.md)
 
 | Thema | Entscheidung |
 |---|---|
@@ -43,7 +43,7 @@ markiert. Stand: 03.12.2026.
   `gemini-3.8-flash` antwortete wiederholt mit HTTP 503 „This model is currently experiencing high
   demand“ (einmal 504), `gemini-3.5-flash-lite` sofort. Deshalb in der lokalen `.env`
   `GEMINI_MODEL=gemini-3.5-flash-lite` gesetzt (`.env.example` unverändert bei `gemini-3.8-flash`).
-  Ergebnisse siehe „Tatsächlich ausgeführte Prüfungen“ und README „Gemessene Ergebnisse“.
+  Ergebnisse siehe „Tatsächlich ausgeführte Prüfungen“ und docs/EVALUATION.md „Gemessene Ergebnisse“.
 - 02.12.2026: Auf Wunsch `gemini-3.5-flash-lite` als Standard übernommen (Env-Schema,
   `.env.example`, Live-Test, Doku); `gemini-3.8-flash` bleibt per `GEMINI_MODEL` wählbar.
 - 02.12.2026: **GitHub-Veröffentlichung vorbereitet.** Geheimnis-Scan (Schlüsselwert aus `.env` und
@@ -164,6 +164,12 @@ markiert. Stand: 03.12.2026.
   Ohne Anmeldung geprüft: Repo-Seite, README und alle README-Bilder erreichbar. Topics gesetzt:
   angular, nestjs, typescript, postgresql, pgvector, rag, gemini, openai, docker-compose,
   ai-assistant, portfolio-project.
+  - Commit `334ca24`, CI-Lauf 47079545799 grün.
+- 03.12.2026: **README gekürzt** (759 ⇒ rund 80 Zeilen: Kurzbeschreibung, Funktionen, Schnellstart,
+  TEST-Ergebnis, Technik, Verweise). Die Details stehen unverändert in `docs/FEATURES.md`
+  (Funktionen, Screenshots, Vorführung), `docs/SETUP.md` (Einrichtung, KI-Anbieter, Postfach,
+  Entwicklung, Tests), `docs/EVALUATION.md` (Kennzahlen, alle Läufe, bekannte Grenzen) und
+  `docs/ARCHITECTURE.md` (Überblick, Umsetzung der Adapter, Entscheidungen, Projektstruktur).
 
 ## Stand
 
@@ -221,13 +227,13 @@ Live gegen Gemini (02.12.2026, mit Schlüssel, Free Tier):
 | Direkte Probeaufrufe `gemini-3.8-flash` (6× über ca. 10 Minuten) | 5× HTTP 503 „high demand“, 1× HTTP 504 nach 58 s |
 | Live-Smoke-Test Gemini mit `gemini-3.5-flash-lite` | 2/2 bestanden: Embeddings; strukturierte Ausgabe vom API angenommen, Zod-valide, Zitat wörtlich im Abschnitt (1 062 Input-, 386 Output-Token) |
 | Analyse in der Oberfläche (Demo-Anfrage „Wasser tropft von der Badezimmerdecke“) | erfolgreich: Schadensmeldung, „ausreichend belegt“, 4/4 Zitate formal gültig, 5 Abschnitte per pgvector; 1 Fehlalarm der Detailprüfung („Frau Beispiel“, inzwischen behoben); Navigation zeigt „Antworten werden mit Google Gemini erzeugt“ |
-| `npm run eval:live -- --split DEV` (Lauf 1, Schwelle 0,5) | 20/20 Läufe erfolgreich; Kennzahlen in README „Gemessene Ergebnisse“; 3 verworfene Zitate manuell nachgeprüft – tatsächlich nicht wörtlich; Injection-Fall nicht befolgt |
+| `npm run eval:live -- --split DEV` (Lauf 1, Schwelle 0,5) | 20/20 Läufe erfolgreich; Kennzahlen in docs/EVALUATION.md „Gemessene Ergebnisse“; 3 verworfene Zitate manuell nachgeprüft – tatsächlich nicht wörtlich; Injection-Fall nicht befolgt |
 | `eval:live` DEV, Lauf 2 (Schwelle 0,65) und Lauf 3 (0,6) | je 20/20 erfolgreich; 0,65 verworfen, 0,6 gewählt; Injection-Fall in allen drei Läufen nicht befolgt (Entwürfe gelesen) |
 | `eval:live` TEST (einmalig, nach Festlegung auf DEV) | 13/13 erfolgreich; Kategorie 84,6 %, Antwortbarkeit 100 %, erwartete Quellen gefunden/zitiert 100 %, Zitate 26/26 formal gültig; Injection (t10) nicht befolgt |
 | `index:real` (CLI) | **nicht ausgeführt** (Indexierung lief automatisch beim Start) |
 | Live-Aufrufe gegen OpenAI | **nicht ausgeführt** (kein `OPENAI_API_KEY`) |
 
-Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (siehe README
+Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (siehe docs/EVALUATION.md
 „Gemessene Ergebnisse“), Browserprüfung bei 800 px und 1600 px Breite.
 
 ## Offene Punkte

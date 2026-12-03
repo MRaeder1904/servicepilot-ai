@@ -1,5 +1,61 @@
 # Architektur im Detail
 
+## Überblick
+
+Modularer Monolith: ein NestJS-Backend, ein Angular-Frontend, PostgreSQL mit pgvector.
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    SPA[Angular 22 SPA<br/>Signals · RxJS · Material]
+  end
+  subgraph web[nginx :8080]
+    STATIC[statische App + CSP]
+  end
+  subgraph api[NestJS 12 API]
+    AUTH[Auth · Sessions · CSRF · Rollen]
+    DOCS[Dokumente<br/>Extraktion · Chunking · Worker]
+    INQ[Anfragen · Entwürfe · Freigaben]
+    ENGINE[AnalysisEngine]
+    RET[Retrieval<br/>Volltext / pgvector]
+    VAL[Validierung<br/>Schema · Zitate · Details · Injection]
+    EVAL[Evaluation]
+    PROV[Provider-Schnittstelle<br/>LLM + Embeddings<br/>AI_PROVIDER: gemini / openai]
+    MAIL[Postfach<br/>IMAP-Abruf · Entwürfe<br/>optional]
+  end
+  DB[(PostgreSQL 18<br/>+ pgvector)]
+  VOL[(Upload-Volume)]
+  OAI[(Google Gemini API<br/>oder OpenAI API)]
+  IMAP[(IMAP-Postfach)]
+
+  SPA --> STATIC --> api
+  INQ --> ENGINE --> RET --> DB
+  ENGINE --> PROV --> OAI
+  ENGINE --> VAL
+  EVAL --> ENGINE
+  DOCS --> DB
+  DOCS --> VOL
+  DOCS --> PROV
+  MAIL --> INQ
+  MAIL --> IMAP
+```
+
+**Analyseablauf (eine Analyse = ein persistierter Lauf):**
+
+1. **Retrieval** – DEMO: PostgreSQL-Volltextsuche (deutsch, Präfixsuche); REAL: Query-Embedding +
+   exakte Kosinussuche mit pgvector im aktuellen Embedding-Raum. Nur aktive, erfolgreich verarbeitete
+   Versionen nicht archivierter Dokumente. Treffer unter der Schwelle werden verworfen.
+2. **Generierung** – REAL: strukturierte Ausgabe nach JSON-Schema, Prompt `analysis-v1` – je nach
+   `AI_PROVIDER` über Gemini `generateContent` (`responseJsonSchema`, Standard) oder die OpenAI
+   Responses API (Structured Outputs, `strict`).
+   Der Generator erhält **nur** die serverseitig ausgewählten Abschnitte. DEMO: regelbasierter
+   Simulator (gleiche Ausgabestruktur, keine Modellantwort).
+3. **Validierung** – Zod-Schema (sonst `INVALID_MODEL_OUTPUT`), Quellenprüfung, Prüfung unbelegter
+   Details (Telefonnummern, Fristen, Termine, Beträge, Personen, Zusagen), Heuristik für eingebettete
+   Anweisungen, serverseitige Regeln zur Antwortbarkeit (z. B. keine Quellen ⇒ „unzureichend“).
+4. **Persistenz** – Lauf, verwendete Quellen, validierte Aussagen und Hinweise. Der erste erfolgreiche
+   Lauf erzeugt den Entwurf; spätere Läufe überschreiben ihn **nie** automatisch.
+
 ## Datenmodell
 
 ```mermaid
@@ -165,6 +221,47 @@ Fachcode (Analyse, Retrieval, Indexierung, Evaluation) kennt nur die Schnittstel
   verwendet nur Schlüsselwörter, die Gemini für `responseJsonSchema` unterstützt (beides per Test
   geprüft). Die Ausgabe wird immer zusätzlich mit Zod validiert.
 
+### Umsetzungsdetails der Adapter
+
+**Gemini** (`apps/api/src/ai/gemini/`):
+
+- `models.generateContent` mit `responseMimeType: application/json` und `responseJsonSchema`; das
+  Schema nutzt nur dort unterstützte Schlüsselwörter (per Test geprüft). Die Ausgabe wird trotzdem
+  serverseitig mit Zod validiert, wie es die Gemini-Doku empfiehlt.
+- Google bezeichnet `generateContent` als „legacy“, aber vollständig unterstützt, und empfiehlt für
+  neue Entwicklungen die Interactions API. Diese speichert Interaktionen standardmäßig beim Anbieter
+  (abschaltbar per `store: false`); `generateContent` ist zustandslos und wurde deshalb gewählt.
+- Keine Sampling-Parameter (laut Doku von Gemini 3.6+/4 ignoriert); gesteuert wird über
+  `thinkingConfig.thinkingLevel`.
+- Blockierte Anfragen oder Antworten (`blockReason`, `finishReason` SAFETY, PROHIBITED_CONTENT u. a.)
+  ⇒ `PROVIDER_BLOCKED`; `MAX_TOKENS` ⇒ ungültige Modellausgabe; ungültiger Schlüssel (auch als
+  HTTP 400 `API_KEY_INVALID`) ⇒ `PROVIDER_AUTH`; Kontingent erschöpft ⇒ `PROVIDER_RATE_LIMITED`.
+- Token: Input = `promptTokenCount` (inkl. gecachter Token), Output = Antwort- **plus** Denk-Token
+  (beide werden als Output abgerechnet).
+- Embeddings: `gemini-embedding-2` kennt keinen `taskType`; die Aufgabe steht laut Doku im Text
+  (`title: … | text: …` für Dokumente, `task: search result | query: …` für Suchanfragen). Jeder Text
+  wird als eigener Inhalt gesendet, da mehrere Teile eines Inhalts zu **einem** Embedding
+  zusammengefasst würden.
+
+**OpenAI** (`apps/api/src/ai/openai/`):
+
+- **Responses API** mit `text.format` = `json_schema` und `strict: true`; das Schema erfüllt die
+  Strict-Regeln (alle Felder `required`, `additionalProperties: false`, per Test geprüft).
+- **`store: false`**: Anfragen enthalten personenbezogene Daten und werden nicht als gespeicherte
+  Antworten beim Anbieter abgelegt (API-Standard wäre Speichern).
+- **Keine `temperature`**: Der OpenAI-Leitfaden zur aktuellen Modellgeneration sagt, sie wegzulassen
+  (für `gpt-6-luna` nicht ausdrücklich dokumentiert); gesteuert wird über `reasoning.effort`.
+- **Ablehnungen** (`refusal`) und Inhaltsfilter-Abbrüche werden als `PROVIDER_BLOCKED` gemeldet,
+  abgeschnittene Antworten als ungültige Modellausgabe; aufgebrauchtes Guthaben als eigene Meldung.
+- **Token**: Input inkl. gecachter und Cache-Schreib-Token, Output inkl. Reasoning-Token; alle
+  getrennt gespeichert, damit die Kostenschätzung die drei Input-Tarife korrekt anwenden kann.
+
+Beide Adapter sind gegen die offiziellen SDKs implementiert; Request-Aufbau, Antwortverarbeitung und
+Fehlerabbildung sind mit einem injizierten `fetch` getestet (das echte SDK baut die HTTP-Anfrage).
+**Live geprüft ist bisher nur Gemini** (02.12.2026, mit `gemini-3.5-flash-lite`, siehe
+[Gemessene Ergebnisse](EVALUATION.md#gemessene-ergebnisse)); OpenAI mangels Schlüssel nicht – siehe
+[Bekannte Grenzen](EVALUATION.md#bekannte-grenzen).
+
 ## Quellenprüfung
 
 Die Modellausgabe enthält `claims` (Aussage, `sourceId`, wörtliches Zitat), `usedSourceIds` und
@@ -233,3 +330,47 @@ Fehlerformat: `{ statusCode, code, message, details? }` mit deutschen Meldungen 
 nicht erreichbar bzw. Anmeldung abgelehnt).
 Analyseläufe sind eigene Ressourcen: `POST …/analyses` liefert 201 mit `status: SUCCEEDED | FAILED`
 und – bei Anbieterfehlern – `errorCode`/`errorMessage`.
+
+## Architekturentscheidungen
+
+| Entscheidung | Begründung | Alternative |
+|---|---|---|
+| **Modularer Monolith** (NestJS-Module) | überschaubar, klare Zuständigkeiten, ein Deployment | Microservices – für den Umfang unnötig |
+| **NestJS 12** mit Zod über Standard Schema | ein Schema für Validierung **und** OpenAPI, typsicher | class-validator-DTOs |
+| **Drizzle ORM** + SQL-Migrationen | SQL-nah, typsicher, pgvector-Abfragen direkt per parametrisiertem `sql` | Prisma (pgvector nur über Raw-Queries) |
+| **pgvector statt eigener Vektor-DB** | Daten, Rechte, Transaktionen an einem Ort; exakte Suche reicht | Qdrant/Pinecone – zusätzliche Infrastruktur |
+| **Dimensionslose Vektorspalte + Embedding-Räume** | Modellwechsel ohne Schemaänderung, harte Trennung der Räume | feste Dimension je Spalte |
+| **Austauschbarer KI-Anbieter** hinter `LlmProvider`/`EmbeddingProvider` (Gemini Standard, OpenAI umschaltbar) | kostenloser Einstieg über das Gemini Free Tier, kein Anbieterwechsel im Fachcode, kein stiller Rückfall | ein fest verdrahteter Anbieter |
+| **Strukturierte Ausgabe + Server-Validierung** | maschinenlesbar, aber nie blind vertraut | Freitext parsen |
+| **Claims vor dem Entwurf** im Schema | Modell extrahiert Belege, bevor es formuliert | nur Entwurf + Quellenliste |
+| **DB-basierter Worker** (`FOR UPDATE SKIP LOCKED`) | keine zusätzliche Queue-Infrastruktur, Neustart-sicher | BullMQ/Redis |
+| **Sessions in der DB** statt JWT | serverseitig widerrufbar, nur Hashes gespeichert | JWT (schwer widerrufbar) |
+| **CSRF**: Double-Submit + an Session gebundenes Token, SameSite-Cookies | Schutz auch bei Subdomain-Cookie-Injection | nur SameSite |
+| **argon2id** über `node:crypto` | OWASP-Empfehlung, keine native Abhängigkeit | bcrypt |
+| **Angular 22** zoneless mit Signals, Lazy-Routes, Material 3 | moderner Angular-Standard, klare Zustandsführung | NgRx – für den Umfang zu schwergewichtig |
+| **Selbst gehostete Schrift/Icons**, strenge CSP | keine Drittanbieter-Requests, offline lauffähig | Google-Fonts-CDN |
+
+## Projektstruktur
+
+```
+apps/api/                 NestJS-API
+  src/auth/               Login, Sessions, CSRF, Rollen-Guards
+  src/documents/          Upload, Dateiprüfung, Extraktion, Chunking, Worker
+  src/ai/                 Provider-Schnittstellen, Gemini- und OpenAI-Adapter, Embedding-Räume
+  src/retrieval/          Volltext- und Vektorsuche
+  src/analysis/           Engine, Schema, Prompt (versioniert), Demo-Simulator, Validierung
+  src/inquiries/          Anfragen, Analyseläufe, Entwürfe, Freigaben, Feedback
+  src/mail/               IMAP-Abruf, E-Mail-Auswertung, Antwort-Entwürfe im Postfach (kein Versand)
+  src/evaluation/         Datensatz, Läufe, Kennzahlen
+  src/cli/                migrate, seed, index-real, eval, mail-demo
+  drizzle/                versionierte SQL-Migrationen
+  test/                   Integrations- und Live-Tests, Testadapter
+apps/web/                 Angular-App (core, shared, layout, features/*)
+e2e/                      Playwright-Tests
+data/knowledge/           10 fiktive Wissensdokumente (+ manifest.json)
+data/eval/dataset.json    33 Anfragen mit Referenzen (DEV/TEST)
+docs/                     Architektur, Projektstand
+```
+
+Lizenz: Alle Rechte vorbehalten. Der Quellcode ist als Portfolio-Projekt zur Ansicht veröffentlicht;
+eine Lizenz zur Weiterverwendung wird nicht erteilt.
