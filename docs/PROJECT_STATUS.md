@@ -157,6 +157,13 @@ markiert. Stand: 03.12.2026.
     E2E-Läufen (4 Anfragen, 4 archivierte Dokumente) und doppelte Anfragen aus Screenshot-Läufen
     und Generalprobe (7) entfernt. Es bleiben 7 Anfragen in verschiedenen Stadien (davon 3 aus dem
     Postfach, 1 erledigt), die 10 Wissensdokumente und alle 5 Auswertungsläufe im KI-Modus.
+  - Commit `b0ab4ac`, CI-Lauf 47078327698 grün.
+- 03.12.2026: **Repo öffentlich geschaltet.** Vorher Geheimnis-Scan über die ganze Git-Historie
+  (9 Commits, 333 Dateiversionen und alle Commit-Nachrichten: Schlüsselwert aus `.env` und typische
+  Schlüsselmuster, 0 Funde; `.env` nie committet). Keine Actions-Secrets, Artefakte, Issues oder PRs.
+  Ohne Anmeldung geprüft: Repo-Seite, README und alle README-Bilder erreichbar. Topics gesetzt:
+  angular, nestjs, typescript, postgresql, pgvector, rag, gemini, openai, docker-compose,
+  ai-assistant, portfolio-project.
 
 ## Stand
 
@@ -246,5 +253,6 @@ Vor dem Einbau ausgeführt und davon nicht berührt: DEMO-Evaluation DEV/TEST (s
 - Postfach: nur gegen GreenMail geprüft, nicht gegen einen echten Anbieter; OAuth2 (Microsoft 365,
   Gmail ohne App-Passwort) nicht umgesetzt. Mögliche nächste Schritte: Anhänge anzeigen, Analyse direkt nach dem Abruf anstoßen
   (optional), mehrere Postfächer.
-- Repo öffentlich schalten (derzeit privat), danach Themen/Topics und ggf. eine Lizenz festlegen.
+- GitHub: Vorschaubild unter *Settings → Social preview* setzen (nur in der Weboberfläche möglich);
+  Lizenz bei Bedarf ändern (derzeit „Alle Rechte vorbehalten“).
 - Optional: OCR für Scan-PDFs, Benutzerverwaltung in der UI, asynchrone Analysen mit Fortschritt.
