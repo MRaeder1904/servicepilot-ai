@@ -128,6 +128,30 @@ markiert. Stand: 03.12.2026.
     standardmäßig „Offen“, neue Filter „Offen“ und „Erledigt“, Art und Datum des Abschlusses in der Zeile.
   - Dabei behoben: Ein aufgeklappter „Verlauf“ blieb nach dem Neuladen der Anfrage beim Ladebalken
     stehen; er wird jetzt neu geladen (auch nach Speichern und Postfach-Ablage).
+  - Commit `795d5fb` gepusht, **CI-Lauf 47071546256 auf GitHub: alle drei Jobs grün**.
+- 03.12.2026: **Generalprobe im KI-Modus** (Gemini `gemini-3.5-flash-lite`, Haupt-Stack mit
+  Testpostfach, Datenbank vorher mit `pg_dump` gesichert): `mail:demo` ⇒ *Postfach abrufen* ⇒
+  Kontaktformular-Anfrage analysieren (ca. 10 s, Schadensmeldung, „ausreichend belegt“, 2/2 Zitate
+  formal gültig, fehlende Angaben Telefonnummer/Zutritt richtig erkannt) ⇒ bearbeiten, Strg+S,
+  Vergleich ⇒ freigeben ⇒ Entwurf ins Postfach ⇒ *Als erledigt markieren* (Beantwortet) ⇒
+  `mail:demo -- --antwort` ⇒ Abruf öffnet die Anfrage wieder ⇒ erneute Analyse über den Verlauf ⇒
+  Entwurf übernommen (beantwortet die Rückfrage mit der belegten Service-Telefonnummer) ⇒ freigeben,
+  ablegen, erledigen. Admin: Einstellungen, Wissensbasis, Auswertung. API-Log ohne Fehler.
+  - Behoben: Gebäude/Wohnung „nicht angegeben“ bei E-Mail-Anfragen, obwohl die Adresse in der
+    E-Mail steht (leere Felder werden dort nicht mehr gezeigt); Knöpfe in Hinweisen wurden auf
+    mehrere Zeilen gequetscht bzw. das Symbol stand allein in der ersten Zeile (Knopf bleibt
+    einzeilig und rückt bei Platzmangel unter den Text); Verlauf: „Antwort des Kunden zugeordnet“
+    statt „Neue E-Mail des Kunden im Verlauf · <Person>“, dazu Art des Abschlusses und „Anfrage
+    wieder geöffnet“; Einstellungen: „Letzter Abruf“ nannte nur übernommene E-Mails, nicht
+    zugeordnete Antworten.
+  - Behoben (Risiko bei Vorführungen): Im KI-Modus startete ein Klick auf *Evaluation starten*
+    sofort einen TEST-Lauf mit echten Modellaufrufen. Jetzt ist DEV vorausgewählt und jeder Lauf im
+    KI-Modus braucht eine Bestätigung (mit Fallzahl; bei TEST Hinweis, TEST nur einmal je
+    Konfiguration zu messen). Im Demomodus unverändert.
+  - Beobachtet, nicht geändert (Prompt nur auf DEV weiterentwickeln): Der Entwurf dankt für „die
+    Übermittlung des Fotos“, weil der Text „Ein Foto ist angehängt“ enthält – Anhänge werden nicht
+    verarbeitet (der Arbeitsbereich weist darauf hin). Die Antwort auf eine Rückfrage beginnt wie
+    eine Erstantwort, weil eigene Entwürfe bewusst nicht im Prompt stehen.
 
 ## Stand
 
@@ -146,7 +170,8 @@ markiert. Stand: 03.12.2026.
 - [x] E-Mail-Verläufe: Antworten des Kunden der Anfrage zuordnen, Hinweis „Neue Nachricht“, Analyse über den Verlauf
   (CI-Lauf 46915808607 grün)
 - [x] Abschluss: Status „Erledigt“ (beantwortet/ohne Antwort), Schreibschutz, Wiederöffnen, Liste standardmäßig „Offen“
-  (lokal geprüft, CI für diesen Stand noch nicht gelaufen)
+  (CI-Lauf 47071546256 grün)
+- [x] Generalprobe im KI-Modus mit Korrekturen (lokal geprüft, CI für diesen Stand noch nicht gelaufen)
 - [x] README, Architektur, Prompt-Changelog
 
 ## Tatsächlich ausgeführte Prüfungen
@@ -168,6 +193,7 @@ Build, E2E und Geheimnis-Scan zuletzt auf dem Stand mit Status „Erledigt“ (0
 | Migration 0004/0005 auf einer **Kopie** der Benutzerdatenbank (`pg_dump` ⇒ `servicepilot_migtest`) | 3 E-Mail-Anfragen als `IN`, 1 abgelegter Entwurf als `OUT` (Text = Freigabetext, Empfänger = Reply-To), `inquiry_emails` entfernt. Danach wurde die Benutzerdatenbank mit `npm start` migriert (vorher mit `pg_dump` gesichert); alle 3 E-Mail-Anfragen sind erhalten |
 | Browser, Status „Erledigt“ (getrennter Stack, 1440 px und 375 px) | freigegebene Anfrage *Als erledigt markieren* ⇒ Dialog mit „Beantwortet“ vorausgewählt ⇒ Hinweis „Erledigt – Beantwortet“ mit Zeitpunkt, Person, Notiz; Entwurf schreibgeschützt, kein „Erneut bearbeiten“, oben *Wieder öffnen*; Liste „Erledigt“ mit „Beantwortet · Datum“; schmale Ansicht: Knöpfe brechen sauber um; Konsole ohne neue Fehler |
 | README-Screenshots (`npm run screenshots`, Haupt-Stack im KI-Modus) | 6/6 erzeugt; Analyse der Demo-Anfrage mit Gemini erfolgreich, Arbeitsbereich mit *Als erledigt markieren* |
+| Generalprobe im KI-Modus (Haupt-Stack, 1440 px, siehe Verlauf 03.12.2026) | ganzer Ablauf mit 2 echten Gemini-Analysen erfolgreich; nach den Korrekturen im Browser geprüft: E-Mail-Anfrage ohne leere Gebäude-/Wohnungsfelder, Knöpfe in Hinweisen einzeilig (1440 px und 375 px), Verlaufstexte, „Letzter Abruf“, Auswertung mit DEV-Vorauswahl und Rückfrage (TEST-Rückfrage geöffnet und **abgebrochen** – kein Lauf gestartet); danach `npm run test:e2e` 11/11 auf dem Wegwerf-Stack |
 | Geheimnis-Scan (Schlüsselwerte aus `.env`, Postfach-Passwort falls gesetzt, typische Muster) | 230 Dateien, 0 Funde |
 | REAL-Verdrahtung ohne Netzwerk (Dummy-Schlüssel, Worker aus, Testdatenbank) | `gemini`: Sprachmodell `gemini-3.8-flash`, Embeddings `gemini-embedding-2`/1536, `/api/system/info` meldet „Google Gemini“; `openai`: `gpt-6-luna`, `text-embedding-3-small`/1536, „OpenAI“ |
 | `scripts/start.mjs` mit `AI_MODE=real` ohne `GEMINI_API_KEY` bzw. mit `AI_PROVIDER=claude` | Abbruch vor Docker mit Hinweis auf https://aistudio.google.com/apikey bzw. „unbekannt“ |

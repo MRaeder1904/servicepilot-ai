@@ -5,6 +5,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { ApiService } from '../../core/api.service';
 import { toApiError } from '../../core/http';
+import { mailFetchMessage } from '../../core/labels';
 import { MailStatus, SystemConfig } from '../../core/models';
 import { NotifyService } from '../../core/notify.service';
 
@@ -114,7 +115,7 @@ import { NotifyService } from '../../core/notify.service';
                 <dt>Versand</dt><dd>keiner – Antworten werden nur als Entwurf abgelegt</dd>
                 @if (mailStatus(); as s) {
                   <dt>Letzter Abruf</dt>
-                  <dd>{{ s.lastFetch ? (s.lastFetch.fetchedAt | date: 'dd.MM.yyyy, HH:mm') + ' · ' + s.lastFetch.imported + ' übernommen' : 'seit dem Start noch keiner' }}</dd>
+                  <dd>{{ s.lastFetch ? (s.lastFetch.fetchedAt | date: 'dd.MM.yyyy, HH:mm') + ' · ' + fetchMessage(s.lastFetch) : 'seit dem Start noch keiner' }}</dd>
                 }
               </dl>
               @if (mailStatus()?.lastError; as err) {
@@ -161,6 +162,8 @@ export class SettingsPage {
   private readonly notify = inject(NotifyService);
   protected readonly config = signal<SystemConfig | null>(null);
   protected readonly mailStatus = signal<MailStatus | null>(null);
+  /** Same wording as after "Postfach abrufen" – incl. answers attached to existing inquiries. */
+  protected readonly fetchMessage = mailFetchMessage;
   protected readonly error = signal<string | null>(null);
   protected readonly indexing = signal(false);
   protected readonly securityLabels = { tls: 'TLS', starttls: 'STARTTLS', none: 'unverschlüsselt (lokales Testpostfach)' };

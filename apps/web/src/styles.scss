@@ -257,6 +257,20 @@ a {
   &.danger { background: var(--sp-danger-bg); border-color: #f4c7c3; color: #7d1a14; }
   &.demo { background: var(--sp-demo-bg); border-color: #dccbf2; color: #4b2a74; }
   &.done { background: #eef1f5; border-color: #d3dae3; color: #2f3b4a; }
+  // With an action: the text keeps at least 220 px next to the icon; the button keeps its label on
+  // one line and moves below the text (aligned with it) when the space runs out.
+  &:has(> button) {
+    flex-wrap: wrap;
+    > :not(.mat-icon):not(button) {
+      flex: 1 1 220px;
+      min-width: 0;
+    }
+    > button {
+      flex: 0 0 auto;
+      white-space: nowrap;
+      margin-left: 36px;
+    }
+  }
 }
 
 // Tables ------------------------------------------------------------------------

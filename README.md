@@ -96,7 +96,7 @@ geprüft (globaler Rollen-Guard); die Frontend-Routenwächter dienen nur der Bed
 | **Prüfung & Freigabe** | Entwurf bearbeiten, speichern (Revisionsprüfung, 409 bei Konflikten), Original vs. bearbeitete Fassung vergleichen, freigeben (unveränderbare Kopie mit Zeitpunkt und Benutzer), Verlauf |
 | **Abschluss** | *Als erledigt markieren* – „Beantwortet“ (erst nach einer Freigabe) oder „Ohne Antwort erledigt“ (Dank, Werbung, Fehlläufer), optional mit Notiz; danach schreibgeschützt, *Wieder öffnen* jederzeit. Die Liste zeigt standardmäßig „Offen“ (Filter „Erledigt“ und „Alle“); schreibt der Kunde erneut, öffnet sich die Anfrage von selbst |
 | **Wissensbasis** | PDF (mit Textebene), TXT, Markdown bis 10 MB; Typ- und Inhaltsprüfung; Extraktion, Chunking, (REAL) Embeddings; Status & Fehler; Retry; neue Versionen; Archivieren |
-| **Auswertung** | Versionierter Datensatz (20 DEV / 13 TEST), automatische Kennzahlen, manuelle Bewertung (1–5), DEMO- und REAL-Läufe strikt getrennt |
+| **Auswertung** | Versionierter Datensatz (20 DEV / 13 TEST), automatische Kennzahlen, manuelle Bewertung (1–5), DEMO- und REAL-Läufe strikt getrennt; im KI-Modus startet ein Lauf erst nach Bestätigung (DEV vorausgewählt, Hinweis bei TEST) |
 | **Einstellungen** | Modus, Modelle, Embedding-Raum inkl. Abdeckung, Retrieval-/Chunking-Parameter, Preise, Sicherheit, Postfach (inkl. letztem Abruf und Fehler) |
 
 Die REST-API ist per OpenAPI dokumentiert: **http://localhost:8080/api/docs**.

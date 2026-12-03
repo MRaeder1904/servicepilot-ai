@@ -168,7 +168,7 @@
                 @for (e of events; track e.id) {
                   <li>
                     <span class="muted">{{ e.createdAt | date: 'dd.MM.yyyy, HH:mm:ss' }}</span>
-                    {{ labels.audit[e.action] ?? e.action }}
+                    {{ eventText(e) }}
                     @if (e.actorName) { <span class="muted">· {{ e.actorName }}</span> }
                   </li>
                 }
@@ -197,8 +197,13 @@
     }
     <dl class="facts">
       <div><dt>Name</dt><dd>{{ d.inquiry.customerName || 'nicht angegeben' }}</dd></div>
-      <div><dt>Gebäude</dt><dd>{{ d.inquiry.building || 'nicht angegeben' }}</dd></div>
-      <div><dt>Wohnung</dt><dd>{{ d.inquiry.unit || 'nicht angegeben' }}</dd></div>
+      <!-- E-mail inquiries carry the address in the text; empty fields would only contradict it. -->
+      @if (d.inquiry.source !== 'EMAIL' || d.inquiry.building) {
+        <div><dt>Gebäude</dt><dd>{{ d.inquiry.building || 'nicht angegeben' }}</dd></div>
+      }
+      @if (d.inquiry.source !== 'EMAIL' || d.inquiry.unit) {
+        <div><dt>Wohnung</dt><dd>{{ d.inquiry.unit || 'nicht angegeben' }}</dd></div>
+      }
     </dl>
     <div class="message" tabindex="0" aria-label="Originalnachricht">{{ d.inquiry.message }}</div>
 

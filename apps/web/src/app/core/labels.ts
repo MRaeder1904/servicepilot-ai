@@ -64,7 +64,7 @@ export const CITATION_STATUS_LABELS: Record<CitationStatus, string> = {
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
   'inquiry.created': 'Anfrage erfasst',
   'inquiry.imported': 'Aus dem Postfach übernommen',
-  'inquiry.follow_up_received': 'Neue E-Mail des Kunden im Verlauf',
+  'inquiry.follow_up_received': 'Antwort des Kunden zugeordnet',
   'inquiry.closed': 'Als erledigt markiert',
   'inquiry.reopened': 'Anfrage wieder geöffnet',
   'mail.draft_saved': 'Als Entwurf ins Postfach gelegt',

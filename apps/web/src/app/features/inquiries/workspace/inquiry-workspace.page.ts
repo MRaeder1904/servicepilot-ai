@@ -26,7 +26,7 @@ import {
   formatReference,
   RESOLUTION_LABELS,
 } from '../../../core/labels';
-import { AnalysisSource, DraftRevision, HistoryEvent, InquiryDetail } from '../../../core/models';
+import { AnalysisSource, DraftRevision, HistoryEvent, InquiryDetail, InquiryResolution } from '../../../core/models';
 import { NotifyService } from '../../../core/notify.service';
 import { confirmAction } from '../../../shared/confirm-dialog.component';
 import { DiffViewComponent } from '../../../shared/diff-view.component';
@@ -447,6 +447,24 @@ export class InquiryWorkspacePage implements HasUnsavedChanges {
     if (this.history() !== null) return;
     this.api.history(this.id()).subscribe({ next: (h) => this.history.set(h), error: (e) => this.notify.error(e) });
     if (this.draft()) this.api.revisions(this.id()).subscribe({ next: (r) => this.revisions.set(r), error: () => this.revisions.set([]) });
+  }
+
+  /** History line: label plus what matters for the inquiry's status. */
+  protected eventText(e: HistoryEvent): string {
+    const label = AUDIT_ACTION_LABELS[e.action] ?? e.action;
+    const details = e.details ?? {};
+    if (e.action === 'inquiry.closed') {
+      const resolution = RESOLUTION_LABELS[details['resolution'] as InquiryResolution];
+      return resolution ? `${label} – ${resolution}` : label;
+    }
+    if (e.action === 'inquiry.follow_up_received') {
+      if (details['previousStatus'] === 'DONE') return `${label} – Anfrage wieder geöffnet`;
+      // Events before the status "done" existed only carry `reopened` (approval opened for editing).
+      if (details['previousStatus'] === 'APPROVED' || (details['previousStatus'] === undefined && details['reopened'] === true)) {
+        return `${label} – Freigabe zur Bearbeitung geöffnet`;
+      }
+    }
+    return label;
   }
 
   protected scorePercent(score: number): string {

@@ -3,6 +3,7 @@ import { Component, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
+import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTableModule } from '@angular/material/table';
@@ -13,6 +14,7 @@ import { ApiService } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
 import { DatasetSummary, EvalRunListItem } from '../../core/models';
 import { NotifyService } from '../../core/notify.service';
+import { confirmAction } from '../../shared/confirm-dialog.component';
 import { EmptyStateComponent } from '../../shared/ui';
 import { pct } from './format';
 
@@ -147,11 +149,13 @@ export class EvaluationListPage {
   private readonly api = inject(ApiService);
   private readonly router = inject(Router);
   private readonly notify = inject(NotifyService);
+  private readonly dialog = inject(MatDialog);
   protected readonly auth = inject(AuthService);
   protected readonly pct = pct;
 
   protected readonly columns = ['started', 'model', 'split', 'status', 'category', 'answerability', 'sources', 'citations'];
-  protected readonly split = signal<'DEV' | 'TEST' | 'ALL'>('TEST');
+  /** REAL mode starts on DEV: the held-out TEST cases are measured once per finished configuration. */
+  protected readonly split = signal<'DEV' | 'TEST' | 'ALL'>(this.auth.isDemoMode() ? 'TEST' : 'DEV');
   protected readonly modeIndex = signal(this.auth.isDemoMode() ? 1 : 0);
   protected readonly starting = signal(false);
   protected readonly runs = signal<EvalRunListItem[] | null>(null);
@@ -182,7 +186,8 @@ export class EvaluationListPage {
       });
   }
 
-  protected start(): void {
+  protected async start(): Promise<void> {
+    if (!this.auth.isDemoMode() && !(await this.confirmRealRun())) return;
     this.starting.set(true);
     this.api.startEval(this.split()).subscribe({
       next: (run) => {
@@ -195,6 +200,20 @@ export class EvaluationListPage {
         this.starting.set(false);
         this.notify.error(e);
       },
+    });
+  }
+
+  /** A REAL run calls the provider once per case for embeddings and once for the answer. */
+  private confirmRealRun(): Promise<boolean> {
+    const split = this.split();
+    const ds = this.dataset();
+    const cases = ds ? (split === 'ALL' ? ds.bySplit.DEV + ds.bySplit.TEST : ds.bySplit[split]) : null;
+    const heldOut = split === 'DEV' ? '' : '\n\nTEST-Fälle sind zurückgehalten: Messen Sie TEST nur einmal je abgeschlossener Konfiguration und stellen Sie nie anhand von TEST ein.';
+    return confirmAction(this.dialog, {
+      title: `${split === 'ALL' ? 'Alle Fälle' : split} mit dem echten Modell auswerten?`,
+      message: `${cases ?? 'Alle'} Fälle werden mit dem echten Modell analysiert – je Fall ein Embedding- und ein Modellaufruf beim Anbieter. Das dauert einige Minuten und zählt gegen dessen Ratenlimits bzw. Kosten.${heldOut}`,
+      confirmLabel: 'Lauf starten',
+      danger: split !== 'DEV',
     });
   }
 
