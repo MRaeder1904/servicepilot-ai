@@ -152,6 +152,11 @@ markiert. Stand: 03.12.2026.
     Übermittlung des Fotos“, weil der Text „Ein Foto ist angehängt“ enthält – Anhänge werden nicht
     verarbeitet (der Arbeitsbereich weist darauf hin). Die Antwort auf eine Rückfrage beginnt wie
     eine Erstantwort, weil eigene Entwürfe bewusst nicht im Prompt stehen.
+  - Commit `065e512` gepusht, **CI-Lauf 47074351676 auf GitHub: alle drei Jobs grün**.
+  - Lokale Datenbank für Vorführungen aufgeräumt (vorher mit `pg_dump` gesichert): Testreste aus
+    E2E-Läufen (4 Anfragen, 4 archivierte Dokumente) und doppelte Anfragen aus Screenshot-Läufen
+    und Generalprobe (7) entfernt. Es bleiben 7 Anfragen in verschiedenen Stadien (davon 3 aus dem
+    Postfach, 1 erledigt), die 10 Wissensdokumente und alle 5 Auswertungsläufe im KI-Modus.
 
 ## Stand
 
@@ -171,7 +176,7 @@ markiert. Stand: 03.12.2026.
   (CI-Lauf 46915808607 grün)
 - [x] Abschluss: Status „Erledigt“ (beantwortet/ohne Antwort), Schreibschutz, Wiederöffnen, Liste standardmäßig „Offen“
   (CI-Lauf 47071546256 grün)
-- [x] Generalprobe im KI-Modus mit Korrekturen (lokal geprüft, CI für diesen Stand noch nicht gelaufen)
+- [x] Generalprobe im KI-Modus mit Korrekturen (CI-Lauf 47074351676 grün)
 - [x] README, Architektur, Prompt-Changelog
 
 ## Tatsächlich ausgeführte Prüfungen
